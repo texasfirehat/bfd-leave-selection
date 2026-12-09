@@ -11,6 +11,19 @@ everything is saved in the visitor's own browser, so it is for trying the site o
 for the real selection. Admin passcode: `demo`. Admin → **Load sample roster**, then try
 badge **3471**. The rules live in `docs/js/rules.js` (tests: `node tests/rules.test.js`).
 
+### Google Sheet version (the real, shared selection)
+
+Set `backend: "sheets"` and `sheetUrl` in `docs/js/config.js`, and the same site keeps
+everything in a Google Sheet you own. Admins sign in with a real password, kept in the
+sheet's script. Step-by-step setup: [`apps-script/SETUP.md`](apps-script/SETUP.md).
+
+- `apps-script/Code.gs` is the one file pasted into the sheet. It is generated from
+  `docs/js/rules.js` + `apps-script/backend.js`, so the sheet checks submissions with the
+  same rules as the site. Rebuild after changing either: `python3 tools/build_apps_script.py`.
+- Tests without Google: `node tests/sheet_backend.test.js`.
+- Try it locally: `node tests/mock_sheet_server.js`, then open http://localhost:8792
+  (admin password `testpass1`).
+
 ## Server version (Python) — run it
 
 ```bash
@@ -62,5 +75,7 @@ Blocked slots appear as "BLOCKED" in the leave columns.
 
 ```bash
 python -m unittest test_logic -v
+node tests/rules.test.js
+node tests/sheet_backend.test.js
 ```
 `make_sample_roster.py` builds a 45-member made-up roster for trying the site.

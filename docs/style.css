@@ -209,3 +209,13 @@ nav a.active { background: rgba(255,255,255,.14); color: #fff; box-shadow: inset
 .cal-legend .lg-limited { background: #fff; border: 1px solid var(--line); box-shadow: inset 0 -3px 0 var(--brand-yellow); }
 .block-form .input[type=date] { width: 170px; }
 .block-form .blk-note { flex: 1 1 200px; }
+
+/* Waiting on the Google Sheet: a thin moving bar along the top of the page */
+html.busy, html.busy * { cursor: progress; }
+html.busy body::before {
+  content: ""; position: fixed; top: 0; left: 0; right: 0; height: 3px; z-index: 1000;
+  background: linear-gradient(90deg, transparent, var(--brand-red), var(--brand-yellow), transparent);
+  background-size: 50% 100%; background-repeat: no-repeat; animation: bfd-busy 1s linear infinite;
+}
+@keyframes bfd-busy { from { background-position: -50% 0; } to { background-position: 150% 0; } }
+@media (prefers-reduced-motion: reduce) { html.busy body::before { animation: none; background-size: 100% 100%; } }

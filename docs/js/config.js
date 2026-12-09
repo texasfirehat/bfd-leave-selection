@@ -1,9 +1,13 @@
 /* Site settings. Change these, not the code. */
 window.BFD_CONFIG = {
-  // "local" = demo: data stays in each person's own browser, nothing is shared.
-  // The Google Sheet version will add "sheets" here with the sheet's web app address.
+  // Where the data lives:
+  //   "local"  = demo: data stays in each person's own browser, nothing is shared.
+  //   "sheets" = the department's Google Sheet (see apps-script/SETUP.md). Put the sheet's
+  //              web app address (ends in /exec) in sheetUrl.
   backend: "local",
-  // Demo admin passcode. This is NOT real security: anyone can read it in this file.
+  sheetUrl: "",
+  // Demo admin passcode (demo mode only). NOT real security: anyone can read it in this file.
+  // In Google Sheet mode the admin password is kept in the sheet's Apps Script instead.
   adminPasscode: "demo",
   defaultYear: 2027,
 };

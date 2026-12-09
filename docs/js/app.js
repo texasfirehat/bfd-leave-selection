@@ -589,23 +589,36 @@
   let flash = null;
   const setFlash = (kind, text, where = "top") => { flash = { kind, text, where }; };
 
-  function adminLogin() {
+  function adminLogin(note) {
+    const demo = Store.mode === "local", word = demo ? "passcode" : "password";
     main.innerHTML = `<section class="hero"><h1>Administrator sign in</h1>
-      ${Store.mode === "local" ? `<p>Demo passcode: <b>${esc(CFG.adminPasscode)}</b></p>` : ""}</section>
-      <form class="card narrow" id="login"><label class="label" for="pw">Passcode</label>
-      <input class="input" type="password" id="pw" autocomplete="off"><div class="row"><button class="btn btn-primary">Sign in</button></div>
-      <div class="msg error" id="pw-msg"></div></form>`;
+      ${demo ? `<p>Demo passcode: <b>${esc(CFG.adminPasscode)}</b></p>` : ""}</section>
+      <form class="card narrow" id="login">${note ? alertBox("error", esc(note)) : ""}
+      <label class="label" for="pw">${demo ? "Passcode" : "Admin password"}</label>
+      <input class="input" type="password" id="pw" autocomplete="${demo ? "off" : "current-password"}"><div class="row"><button class="btn btn-primary">Sign in</button></div>
+      <div class="msg error" id="pw-msg" role="alert"></div></form>`;
     $("#pw").focus();
-    $("#login").onsubmit = (e) => {
+    $("#login").onsubmit = async (e) => {
       e.preventDefault();
-      if ($("#pw").value === CFG.adminPasscode) { sessionStorage.setItem("bfd-admin", "1"); route(); }
-      else $("#pw-msg").textContent = "Incorrect passcode.";
+      const btn = $("#login button"), msg = $("#pw-msg");
+      btn.disabled = true; msg.textContent = demo ? "" : "Checking…";
+      try {
+        const r = await Store.adminLogin($("#pw").value);
+        if (r.ok) return route();
+        msg.textContent = `Incorrect ${word}.`;
+      } catch (err) { msg.textContent = err.message; }
+      btn.disabled = false;
     };
   }
 
   async function pageAdmin() {
-    if (!sessionStorage.getItem("bfd-admin")) return adminLogin();
-    const db = await Store.adminState(), st = db.settings;
+    if (!Store.isAdmin()) return adminLogin();
+    let db;
+    try { db = await Store.adminState(); } catch (e) {
+      if (e instanceof Store.AuthError) return adminLogin(e.message);
+      throw e;
+    }
+    const st = db.settings;
     const period = { start: st.periodStart, end: st.periodEnd };
     $("#brand-year").textContent = R.periodLabel(period);
     const members = Object.values(db.members).sort(R.bySeniority);
@@ -694,7 +707,7 @@
           <input class="input input-sm" id="confirm-clear" autocomplete="off"><button class="btn btn-danger" id="clear">Delete selections</button></div></section>`;
 
     const again = () => { pageAdmin(); window.scrollTo(0, 0); };
-    $("#signout").onclick = () => { sessionStorage.removeItem("bfd-admin"); location.hash = "#/"; };
+    $("#signout").onclick = async () => { await Store.adminLogout(); location.hash = "#/"; };
     if (demo) {
       $("#sample").onclick = async () => { await Store.setRoster(R.sampleRoster()); setFlash("ok", "Sample roster loaded: 45 made-up members, 15 per battalion."); again(); };
       $("#fill").onclick = async () => {
@@ -802,6 +815,17 @@
     else await pageSelect();
   }
   $("#demo-bar").hidden = Store.mode !== "local";
+  // Problems talking to the Google Sheet (or anything else unexpected) are shown at the top of the page
+  // instead of failing silently. An ended admin session goes back to the sign-in form.
+  function showProblem(err) {
+    if (Store.AuthError && err instanceof Store.AuthError) { adminLogin(err.message); return; }
+    const box = document.createElement("div");
+    box.innerHTML = alertBox("error", esc((err && err.message) || "Something went wrong. Please try again."));
+    main.prepend(box.firstElementChild);
+    window.scrollTo(0, 0);
+    const sub = $("#submit", main); if (sub) sub.disabled = false;
+  }
+  window.addEventListener("unhandledrejection", (e) => { e.preventDefault(); showProblem(e.reason); });
   window.addEventListener("hashchange", () => route());
   route();
 })();
