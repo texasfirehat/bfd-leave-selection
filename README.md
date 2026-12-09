@@ -3,7 +3,15 @@
 A small web app for members to pick seniority vacation (SV) and single PTO days,
 and for admins to sort, award and export the results.
 
-## Run it
+## Browser version (`docs/`) — demo on GitHub Pages
+
+`docs/` is a browser-only copy of the site that GitHub Pages can host (Settings → Pages →
+branch `main`, folder `/docs`). In demo mode (`docs/js/config.js`, `backend: "local"`)
+everything is saved in the visitor's own browser, so it is for trying the site out, not
+for the real selection. Admin passcode: `demo`. Admin → **Load sample roster**, then try
+badge **3471**. The rules live in `docs/js/rules.js` (tests: `node tests/rules.test.js`).
+
+## Server version (Python) — run it
 
 ```bash
 pip install -r requirements.txt

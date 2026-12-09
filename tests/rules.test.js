@@ -1,0 +1,74 @@
+// Run: node tests/rules.test.js
+const assert = require("assert");
+const R = require("../docs/js/rules.js");
+const add = R.addDays;
+let n = 0;
+const t = (name, fn) => { fn(); n++; console.log("ok -", name); };
+const firstDay1 = (b, from) => { let d = from; while (!(R.battOn(d) === b && R.isDay1(d))) d = add(d, 1); return d; };
+
+t("rotation anchor", () => {
+  const exp = { 9: "B", 10: "B", 11: "C", 12: "C", 13: "A", 14: "A", 15: "B", 16: "B" };
+  for (const [d, b] of Object.entries(exp)) assert.strictEqual(R.battOn(`2026-12-${d}`), b);
+  assert.strictEqual(R.battOn("2026-12-08"), "A");
+  assert.strictEqual(R.battOn("2026-12-03"), "B");
+  assert.strictEqual(R.nextShift("2026-12-10"), "2026-12-15");
+});
+t("SV blocks", () => {
+  const d = firstDay1("B", "2027-01-01");
+  assert.strictEqual(R.checkSvBlock([d, add(d, 1)], "B", 2027), null);
+  assert.strictEqual(R.checkSvBlock([d, add(d, 1), add(d, 6), add(d, 7)], "B", 2027), null);
+  assert.match(R.checkSvBlock([add(d, 1), add(d, 6)], "B", 2027), /day 1/);
+  assert.match(R.checkSvBlock([d, add(d, 6)], "B", 2027), /consecutive/);
+  assert.match(R.checkSvBlock([d, add(d, 1), add(d, 6)], "B", 2027), /2 or 4/);
+  assert.match(R.checkSvBlock([add(d, 2), add(d, 3)], "B", 2027), /C-Battalion/);
+  assert.match(R.checkDay(add(d, 4), "B", 2027), /an A-Battalion/);
+});
+const mk = (badge, b, rank, hire, rd) => ({ badge, first: "F", last: "L" + badge, battalion: b, rank, hire_date: hire, rank_date: rd || hire });
+t("SV seniority, cap and fallback", () => {
+  const d = firstDay1("A", "2027-01-01");
+  const blk = [d, add(d, 1)], alt = [add(d, 6), add(d, 7)], alt2 = [add(d, 12), add(d, 13)];
+  const members = {};
+  for (let i = 1; i <= 7; i++) members[String(i).padStart(4, "0")] = mk(String(i).padStart(4, "0"), "A", "Firefighter", `20${10 + i}-01-01`);
+  for (let i = 11; i <= 20; i++) members[String(i).padStart(4, "0")] = mk(String(i).padStart(4, "0"), "A", "Firefighter", `2030-01-${String(i - 10).padStart(2, "0")}`);
+  const subs = Object.fromEntries(Object.keys(members).map((b) => [b, { sv: [blk, alt, alt2], pto: [] }]));
+  const r = R.assign(members, subs, 2027);
+  const choice = Object.fromEntries(r.awards.map((a) => [a.badge, a.choice]));
+  assert.deepStrictEqual(["0001", "0002", "0003", "0004", "0005"].map((b) => choice[b]), [1, 1, 1, 1, 1]);
+  assert.strictEqual(choice["0006"], 2);
+  assert.deepStrictEqual(r.svReview.map((x) => x.badge).sort(), ["0019", "0020"]);
+});
+t("PTO rank order", () => {
+  let day = "2027-03-01"; while (R.battOn(day) !== "C") day = add(day, 1);
+  const m = {
+    "0001": mk("0001", "C", "Firefighter", "1990-01-01"), "0002": mk("0002", "C", "Engineer", "2010-01-01", "2020-01-01"),
+    "0003": mk("0003", "C", "Engineer", "2012-01-01", "2015-01-01"), "0004": mk("0004", "C", "Captain", "2015-01-01", "2022-01-01"),
+    "0005": mk("0005", "C", "Captain", "2008-01-01", "2021-06-01"), "0006": mk("0006", "C", "Firefighter", "1995-01-01"),
+    "0007": mk("0007", "C", "Firefighter", "1991-01-01"),
+  };
+  const subs = Object.fromEntries(Object.keys(m).map((b) => [b, { sv: [], pto: [{ date: day, code: "V" }] }]));
+  const r = R.assign(m, subs, 2027);
+  assert.deepStrictEqual(r.awards.map((a) => a.badge), ["0005", "0004", "0003", "0002", "0001"]);
+  assert.deepStrictEqual(r.ptoDenied.map((x) => x.badge).sort(), ["0006", "0007"]);
+});
+t("PTO denied on own SV day", () => {
+  const d = firstDay1("B", "2027-05-01"), blk = [d, add(d, 1)];
+  const r = R.assign({ "0001": mk("0001", "B", "Captain", "2000-01-01") },
+    { "0001": { sv: [blk, blk, blk], pto: [{ date: d, code: "H" }] } }, 2027);
+  assert.strictEqual(r.ptoDenied[0].reason, "Already awarded SV that day");
+});
+t("roster parsing", () => {
+  const ms = R.parseRoster([
+    ["Employee Name", "Battalion", "Badge #", "Rank", "Hire Date", "Date of Rank"],
+    ["Doe, Jane", "B-Battalion", 42, "Capt.", new Date(Date.UTC(2001, 1, 3)), "06/01/2015"],
+    ["John Q Public", "a shift", "1234", "FF", "2019-08-01", 43678],
+  ]);
+  assert.deepStrictEqual([ms[0].badge, ms[0].last, ms[0].first, ms[0].battalion, ms[0].hire_date, ms[0].rank_date],
+    ["0042", "Doe", "Jane", "B", "2001-02-03", "2015-06-01"]);
+  assert.deepStrictEqual([ms[1].last, ms[1].first, ms[1].battalion, ms[1].rank_date], ["Public", "John Q", "A", "2019-08-01"]);
+  assert.throws(() => R.parseRoster([["Name", "Battalion", "Badge", "Rank", "Hire Date", "Rank Date"], ["A B", "D", 1, "FF", "2000-01-01", "2000-01-01"]]), /A, B or C/);
+});
+t("random demo selections are always valid", () => {
+  const r = R.rng(1);
+  for (const m of R.sampleRoster()) assert.deepStrictEqual(R.checkSubmission(m, ...Object.values(R.randomSubmission(m, 2027, r)), 2027), []);
+});
+console.log(`\n${n} passed`);
