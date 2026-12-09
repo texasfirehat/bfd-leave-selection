@@ -89,15 +89,62 @@
     }
     return `<div class="cal">
       <div class="cal-head"><button type="button" data-cal="-1" ${mo === 1 ? "disabled" : ""} aria-label="Previous month">‹</button>
-        <span>${name} ${y}</span>
+        <button type="button" class="cal-month" data-wheel aria-haspopup="listbox" aria-expanded="false" title="Choose a month">${name} ${y} <span class="caret">▾</span></button>
         <button type="button" data-cal="1" ${mo === 12 ? "disabled" : ""} aria-label="Next month">›</button></div>
+      ${monthWheel(y, mo, selected)}
       <div class="cal-grid">${cells}</div>
       <div class="cal-legend"><span><i style="background:#fff;border:1px solid var(--brand-blue)"></i>Your shift (${S.m.battalion})</span>
         <span><i style="background:var(--brand-red)"></i>Selected</span>
         ${legendOther ? `<span><i style="background:#fdf3cf;border:1px solid var(--brand-yellow)"></i>${legendOther}</span>` : ""}</div>
     </div>`;
   }
+  // ---- Month picker: a scroll wheel that opens when the month name is clicked ----
+  const WHEEL_ROW = 40;
+  const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  function monthWheel(y, mo, selected) {
+    const items = MONTHS.map((name, i) => {
+      const key = `${y}-${String(i + 1).padStart(2, "0")}`;
+      const n = selected.filter((d) => d.startsWith(key)).length;
+      return `<div class="wheel-item${i + 1 === mo ? " on" : ""}" role="option" aria-selected="${i + 1 === mo}" data-month="${key}">${name}${n ? ` <span class="wheel-count">${n}</span>` : ""}</div>`;
+    }).join("");
+    return `<div class="wheel-pop" hidden><div class="wheel-band"></div>
+      <div class="wheel" role="listbox" tabindex="0" aria-label="Month">
+        <div class="wheel-pad"></div>${items}<div class="wheel-pad"></div></div>
+      <div class="wheel-hint">Scroll, then click a month</div></div>`;
+  }
+  function bindWheel(S, root) {
+    const btn = $("[data-wheel]", root), pop = $(".wheel-pop", root);
+    if (!btn || !pop) return;
+    const wheel = $(".wheel", pop), items = $$(".wheel-item", pop);
+    const centered = () => Math.max(0, Math.min(items.length - 1, Math.round(wheel.scrollTop / WHEEL_ROW)));
+    const highlight = () => { const c = centered(); items.forEach((el, i) => el.classList.toggle("on", i === c)); };
+    const close = () => { pop.hidden = true; btn.setAttribute("aria-expanded", "false"); document.removeEventListener("mousedown", outside); };
+    const outside = (e) => { if (!pop.contains(e.target) && e.target !== btn && !btn.contains(e.target)) close(); };
+    const choose = (key) => { close(); if (key !== S.calMonth) { S.calMonth = key; render(S); } };
+    btn.onclick = () => {
+      if (!pop.hidden) return close();
+      pop.hidden = false; btn.setAttribute("aria-expanded", "true");
+      const cur = items.findIndex((el) => el.dataset.month === S.calMonth);
+      wheel.scrollTop = Math.max(cur, 0) * WHEEL_ROW;
+      highlight(); wheel.focus({ preventScroll: true });
+      setTimeout(() => document.addEventListener("mousedown", outside), 0);
+    };
+    wheel.addEventListener("scroll", highlight, { passive: true });
+    items.forEach((el, i) => el.onclick = () => {
+      // Clicking a month off-center rolls it to the middle first, then picks it.
+      if (i !== centered()) { wheel.scrollTo({ top: i * WHEEL_ROW, behavior: "smooth" }); setTimeout(() => choose(el.dataset.month), 220); }
+      else choose(el.dataset.month);
+    });
+    wheel.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        wheel.scrollTo({ top: (centered() + (e.key === "ArrowDown" ? 1 : -1)) * WHEEL_ROW, behavior: "smooth" });
+      } else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); choose(items[centered()].dataset.month); }
+      else if (e.key === "Escape") { close(); btn.focus(); }
+    });
+  }
   function bindCalendar(S, root, onDay) {
+    bindWheel(S, root);
     $$("[data-cal]", root).forEach((btn) => btn.onclick = () => {
       let [y, m] = S.calMonth.split("-").map(Number);
       m += Number(btn.dataset.cal);
@@ -190,6 +237,7 @@
       }
     }
     cur.push(iso); cur.sort();
+    S.calMonth = iso.slice(0, 7);
     S.msg = { kind: "ok", text: `Added ${fmt(iso)}.` };
     render(S);
   }
@@ -260,6 +308,7 @@
     if (err) return fail(S, err);
     if (S.pto.some((p) => p.date === iso)) return fail(S, `${fmt(iso)} is already on your PTO list.`);
     S.pending = iso;
+    S.calMonth = iso.slice(0, 7);
     if (S.sv.flat().includes(iso)) S.msg = { kind: "ok", text: `Note: ${fmt(iso)} is also in one of your SV choices. If that SV choice is awarded, this PTO day will not be needed and will be denied.` };
     render(S);
   }

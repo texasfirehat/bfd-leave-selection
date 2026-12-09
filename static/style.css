@@ -122,9 +122,27 @@ nav a.active { background: rgba(255,255,255,.14); color: #fff; box-shadow: inset
 .chip-add:hover { background: #eef1f6; }
 
 /* Month calendar */
-.cal { margin-top: 16px; border: 1px solid var(--line); border-radius: 8px; padding: 12px; max-width: 460px; }
+.cal { position: relative; margin-top: 16px; border: 1px solid var(--line); border-radius: 8px; padding: 12px; max-width: 460px; }
 .cal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; font-weight: 700; color: var(--brand-blue); }
 .cal-head button { font: inherit; border: 1px solid var(--line); background: #fff; border-radius: 6px; width: 34px; height: 30px; cursor: pointer; }
+.cal-head .cal-month { width: auto; height: auto; border: 1px solid transparent; background: none; color: var(--brand-blue); font-weight: 700; padding: 4px 10px; border-radius: 6px; }
+.cal-head .cal-month:hover, .cal-head .cal-month[aria-expanded="true"] { background: #e3edf7; border-color: var(--brand-blue); }
+.cal-month .caret { font-size: 12px; }
+
+/* Month scroll wheel */
+.wheel-pop { position: absolute; z-index: 20; top: 50px; left: 50%; transform: translateX(-50%); width: 220px; background: #fff;
+  border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.18); padding: 6px 0 4px; }
+.wheel { height: 200px; overflow-y: auto; scroll-snap-type: y mandatory; scrollbar-width: none; overscroll-behavior: contain; outline: none;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 30%, #000 70%, transparent 100%);
+          mask-image: linear-gradient(to bottom, transparent 0, #000 30%, #000 70%, transparent 100%); }
+.wheel::-webkit-scrollbar { display: none; }
+.wheel-pad { height: 80px; }
+.wheel-item { height: 40px; line-height: 40px; text-align: center; scroll-snap-align: center; color: #8a8a8a; font-size: 17px; cursor: pointer; user-select: none; transition: color .12s, font-size .12s; }
+.wheel-item.on { color: var(--ink); font-weight: 700; font-size: 20px; }
+.wheel-count { display: inline-block; min-width: 20px; height: 20px; line-height: 20px; border-radius: 10px; background: var(--brand-red); color: #fff; font-size: 12px; font-weight: 700; vertical-align: 2px; }
+.wheel-band { position: absolute; left: 10px; right: 10px; top: 86px; height: 40px; border-top: 2px solid var(--brand-blue); border-bottom: 2px solid var(--brand-blue); pointer-events: none; }
+.wheel-hint { text-align: center; font-size: 12px; color: var(--muted); padding-top: 4px; }
+
 .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
 .cal-dow { text-align: center; font-size: 12px; color: var(--muted); font-weight: 700; }
 .cal-day { aspect-ratio: 1.15; border-radius: 6px; border: 1px solid transparent; background: #f4f6f9; color: #9aa3b2; font: inherit; font-size: 14px; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.05; padding: 0; }
