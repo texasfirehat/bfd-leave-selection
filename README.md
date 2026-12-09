@@ -1,0 +1,51 @@
+# Baytown Fire Department · Annual Leave Selection
+
+A small web app for members to pick seniority vacation (SV) and single PTO days,
+and for admins to sort, award and export the results.
+
+## Run it
+
+```bash
+pip install -r requirements.txt
+ADMIN_PASSWORD='choose-a-strong-password' python app.py      # http://localhost:8000
+```
+
+`PORT` changes the port, `BFD_DB` the database file (default `bfd_leave.db` next to `app.py`).
+All data is in that one SQLite file, so back it up to back up the site.
+
+## Branding
+
+Follows the BFD Logo Reference Guide:
+* Palette: Red #CA0000, Yellow #EFC11A, Blue #0050A0, white, black (`:root` in `static/style.css`). Font: Calibri.
+* `static/logo.png` is the current color logo, unaltered, taken from the guide. Per the guide it sits only on a
+  dark grey header, with clear space around it and no text over it.
+* The guide requires logo use to be approved by the Fire Chief or PIO before the site goes live.
+
+## Rules it enforces
+
+| Rule | Where |
+|---|---|
+| Rotation B,B,C,C,A,A with B on 12/9/2026 and 12/10/2026, repeating forever | `logic.battalion_on` |
+| SV is 2 or 4 consecutive shifts of the member's battalion, starting on day 1 of a tour (days 1–2 or 1, 2, 7, 8) | `logic.check_sv_block` (browser checks too) |
+| Three ranked SV choices, each different | `logic.check_submission` |
+| PTO: single days on the member's battalion, coded V or H | `logic.check_submission` |
+| At most 5 people on leave (SV, V or H) per day | `logic.MAX_PER_DAY` |
+| SV awarded by hire date: 1st choice, else 2nd, else 3rd, else Chief Review | `logic.assign` |
+| PTO after all SV: Captains by rank date, Engineers by rank date, Firefighters by hire date | `logic.pto_key` |
+
+## Admin workflow (`/admin`)
+
+1. Upload the roster (.xlsx: Name, Battalion, Badge, Rank, Hire Date, Rank Date).
+2. Set the selection year; members submit and can change their selections while it's open.
+3. **Sort and assign**: closes selections and awards leave (can be re-run).
+4. Download the calendar workbook and **Post results**; members check `/results`.
+
+Calendar workbook sheets: *Leave Calendar* (date in column A, five leave columns "Last, F. CODE",
+on-duty battalion in G), *Chief Review – SV*, *PTO Denied*, *Awards by Member*, *No Submission*.
+
+## Tests
+
+```bash
+python -m unittest test_logic -v
+```
+`make_sample_roster.py` builds a 45-member made-up roster for trying the site.

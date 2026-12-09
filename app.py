@@ -1,0 +1,361 @@
+"""Baytown Fire Department - Annual Leave Selection site."""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import secrets
+import sqlite3
+from functools import wraps
+from io import BytesIO
+
+from flask import (Flask, abort, flash, g, jsonify, redirect, render_template,
+                   request, send_file, session, url_for)
+
+import logic
+
+DB_PATH = os.environ.get("BFD_DB", os.path.join(os.path.dirname(__file__), "bfd_leave.db"))
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "changeme")
+
+app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 10 * 1024 * 1024
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS members (
+  badge TEXT PRIMARY KEY, first TEXT, last TEXT, battalion TEXT,
+  rank TEXT, hire_date TEXT, rank_date TEXT);
+CREATE TABLE IF NOT EXISTS submissions (
+  badge TEXT PRIMARY KEY, sv TEXT NOT NULL, pto TEXT NOT NULL, submitted_at TEXT);
+CREATE TABLE IF NOT EXISTS awards (
+  badge TEXT, date TEXT, code TEXT, source TEXT, choice INTEGER);
+CREATE TABLE IF NOT EXISTS sv_review (badge TEXT, reason TEXT, choices TEXT);
+CREATE TABLE IF NOT EXISTS pto_denied (badge TEXT, date TEXT, code TEXT, reason TEXT);
+"""
+
+
+def db() -> sqlite3.Connection:
+    if "db" not in g:
+        g.db = sqlite3.connect(DB_PATH)
+        g.db.row_factory = sqlite3.Row
+    return g.db
+
+
+@app.teardown_appcontext
+def _close(_):
+    conn = g.pop("db", None)
+    if conn is not None:
+        conn.close()
+
+
+def init_db():
+    conn = sqlite3.connect(DB_PATH)
+    conn.executescript(SCHEMA)
+    defaults = {"year": str(logic.ANCHOR.year + 1), "locked": "0", "published": "0",
+                "last_run": "", "secret_key": secrets.token_hex(32)}
+    for k, v in defaults.items():
+        conn.execute("INSERT OR IGNORE INTO settings VALUES (?, ?)", (k, v))
+    conn.commit()
+    key = conn.execute("SELECT value FROM settings WHERE key='secret_key'").fetchone()[0]
+    conn.close()
+    app.secret_key = os.environ.get("SECRET_KEY", key)
+
+
+def setting(key: str) -> str:
+    row = db().execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    return row["value"] if row else ""
+
+
+def set_setting(key: str, value) -> None:
+    db().execute("INSERT OR REPLACE INTO settings VALUES (?, ?)", (key, str(value)))
+
+
+def get_member(badge: str) -> dict | None:
+    row = db().execute("SELECT * FROM members WHERE badge=?", (badge,)).fetchone()
+    return dict(row) if row else None
+
+
+def all_members() -> dict[str, dict]:
+    return {r["badge"]: dict(r) for r in db().execute("SELECT * FROM members")}
+
+
+def valid_badge(b: str) -> bool:
+    return isinstance(b, str) and len(b) == 4 and b.isdigit()
+
+
+@app.context_processor
+def _globals():
+    return {"year": int(setting("year") or 2027), "is_admin": session.get("admin")}
+
+
+# --------------------------------------------------------------------------
+# Member pages
+# --------------------------------------------------------------------------
+@app.get("/")
+def index():
+    return render_template("index.html", locked=setting("locked") == "1",
+                           anchor=logic.ANCHOR.isoformat())
+
+
+@app.get("/results")
+def results():
+    return render_template("results.html", published=setting("published") == "1")
+
+
+@app.get("/api/lookup")
+def api_lookup():
+    badge = request.args.get("badge", "")
+    m = get_member(badge) if valid_badge(badge) else None
+    if not m:
+        return jsonify(found=False)
+    return jsonify(found=True, name=f"{m['first']} {m['last']}".strip())
+
+
+@app.get("/api/member/<badge>")
+def api_member(badge):
+    m = get_member(badge) if valid_badge(badge) else None
+    if not m:
+        abort(404)
+    sub = db().execute("SELECT * FROM submissions WHERE badge=?", (badge,)).fetchone()
+    return jsonify(
+        member=m,
+        year=int(setting("year")),
+        locked=setting("locked") == "1",
+        submission=(dict(sv=json.loads(sub["sv"]), pto=json.loads(sub["pto"]),
+                         submitted_at=sub["submitted_at"]) if sub else None),
+    )
+
+
+@app.post("/api/submit")
+def api_submit():
+    if setting("locked") == "1":
+        return jsonify(ok=False, errors=["Selections are closed."]), 409
+    data = request.get_json(silent=True) or {}
+    badge = data.get("badge", "")
+    m = get_member(badge) if valid_badge(badge) else None
+    if not m:
+        return jsonify(ok=False, errors=["Unknown badge number."]), 404
+    sv = data.get("sv") or []
+    pto = data.get("pto") or []
+    if not isinstance(sv, list) or not isinstance(pto, list):
+        return jsonify(ok=False, errors=["Malformed submission."]), 400
+    errors = logic.check_submission(m, sv, pto, int(setting("year")))
+    if errors:
+        return jsonify(ok=False, errors=errors), 400
+    sv = [sorted(block) for block in sv]
+    pto = sorted(({"date": p["date"][:10], "code": p["code"]} for p in pto),
+                 key=lambda p: p["date"])
+    now = dt.datetime.now().isoformat(timespec="seconds")
+    db().execute("INSERT OR REPLACE INTO submissions VALUES (?, ?, ?, ?)",
+                 (badge, json.dumps(sv), json.dumps(pto), now))
+    db().commit()
+    return jsonify(ok=True, submitted_at=now)
+
+
+@app.get("/api/results/<badge>")
+def api_results(badge):
+    if setting("published") != "1":
+        return jsonify(published=False)
+    m = get_member(badge) if valid_badge(badge) else None
+    if not m:
+        abort(404)
+    q = db().execute
+    awards = [dict(r) for r in q("SELECT date, code, source, choice FROM awards "
+                                 "WHERE badge=? ORDER BY date", (badge,))]
+    denied = [dict(r) for r in q("SELECT date, code, reason FROM pto_denied "
+                                 "WHERE badge=? ORDER BY date", (badge,))]
+    review = q("SELECT reason FROM sv_review WHERE badge=?", (badge,)).fetchone()
+    submitted = q("SELECT 1 FROM submissions WHERE badge=?", (badge,)).fetchone() is not None
+    return jsonify(published=True, member=m, awards=awards, denied=denied,
+                   sv_review=review["reason"] if review else None, submitted=submitted)
+
+
+# --------------------------------------------------------------------------
+# Admin
+# --------------------------------------------------------------------------
+def admin_required(f):
+    @wraps(f)
+    def wrapper(*a, **kw):
+        if not session.get("admin"):
+            return redirect(url_for("admin"))
+        return f(*a, **kw)
+    return wrapper
+
+
+@app.route("/admin", methods=["GET", "POST"])
+def admin():
+    if request.method == "POST":
+        if secrets.compare_digest(request.form.get("password", ""), ADMIN_PASSWORD):
+            session["admin"] = True
+            return redirect(url_for("admin"))
+        flash("Incorrect password.", "error")
+    if not session.get("admin"):
+        return render_template("admin_login.html")
+
+    members = sorted(all_members().values(), key=logic.seniority_key)
+    subs = {r["badge"]: dict(r) for r in db().execute("SELECT * FROM submissions")}
+    for m in members:
+        s = subs.get(m["badge"])
+        m["submitted_at"] = s["submitted_at"] if s else None
+        m["pto_count"] = len(json.loads(s["pto"])) if s else 0
+    orphans = [b for b in subs if b not in {m["badge"] for m in members}]
+    counts = {
+        "awards": db().execute("SELECT COUNT(*) FROM awards").fetchone()[0],
+        "review": db().execute("SELECT COUNT(*) FROM sv_review").fetchone()[0],
+        "denied": db().execute("SELECT COUNT(*) FROM pto_denied").fetchone()[0],
+    }
+    return render_template(
+        "admin.html", members=members, submitted=sum(1 for m in members if m["submitted_at"]),
+        orphans=orphans, locked=setting("locked") == "1",
+        published=setting("published") == "1", last_run=setting("last_run"),
+        counts=counts, default_password=ADMIN_PASSWORD == "changeme",
+        group_names=logic.RANK_GROUP_NAMES, rank_group=logic.rank_group)
+
+
+@app.post("/admin/logout")
+def admin_logout():
+    session.clear()
+    return redirect(url_for("index"))
+
+
+@app.post("/admin/roster")
+@admin_required
+def admin_roster():
+    f = request.files.get("roster")
+    if not f or not f.filename:
+        flash("Choose an Excel file to upload.", "error")
+        return redirect(url_for("admin"))
+    try:
+        members = logic.read_roster(f.read())
+    except logic.RosterError as e:
+        flash(f"Roster not loaded: {e}", "error")
+        return redirect(url_for("admin"))
+    except Exception:
+        flash("Roster not loaded: the file could not be read as an Excel workbook (.xlsx).", "error")
+        return redirect(url_for("admin"))
+    conn = db()
+    conn.execute("DELETE FROM members")
+    conn.executemany("INSERT INTO members VALUES (:badge, :first, :last, :battalion, "
+                     ":rank, :hire_date, :rank_date)", members)
+    conn.commit()
+    others = sum(1 for m in members if logic.rank_group(m["rank"]) == 3)
+    msg = f"Roster loaded: {len(members)} members."
+    if others:
+        msg += (f" {others} have a rank that is not Captain, Engineer or Firefighter; "
+                "their single PTO is processed after firefighters, by hire date.")
+    flash(msg, "ok")
+    return redirect(url_for("admin"))
+
+
+@app.post("/admin/settings")
+@admin_required
+def admin_settings():
+    action = request.form.get("action")
+    if action == "year":
+        try:
+            y = int(request.form.get("year", ""))
+            assert 2000 <= y <= 2100
+        except (ValueError, AssertionError):
+            flash("Enter a valid year.", "error")
+            return redirect(url_for("admin"))
+        set_setting("year", y)
+        flash(f"Selection year set to {y}.", "ok")
+    elif action in ("lock", "unlock"):
+        set_setting("locked", int(action == "lock"))
+        flash("Selections closed." if action == "lock" else "Selections reopened.", "ok")
+    elif action in ("publish", "unpublish"):
+        set_setting("published", int(action == "publish"))
+        flash("Results are visible to members." if action == "publish"
+              else "Results hidden from members.", "ok")
+    elif action == "clear":
+        if request.form.get("confirm") != "CLEAR":
+            flash("Type CLEAR to confirm deleting all selections.", "error")
+            return redirect(url_for("admin"))
+        for t in ("submissions", "awards", "sv_review", "pto_denied"):
+            db().execute(f"DELETE FROM {t}")
+        set_setting("last_run", "")
+        set_setting("published", 0)
+        flash("All selections and results deleted.", "ok")
+    db().commit()
+    return redirect(url_for("admin"))
+
+
+def load_inputs():
+    members = all_members()
+    sv, pto = {}, {}
+    for r in db().execute("SELECT * FROM submissions"):
+        if r["badge"] in members:
+            sv[r["badge"]] = json.loads(r["sv"])
+            pto[r["badge"]] = json.loads(r["pto"])
+    return members, sv, pto
+
+
+@app.post("/admin/run")
+@admin_required
+def admin_run():
+    members, sv, pto = load_inputs()
+    if not members:
+        flash("Upload a roster first.", "error")
+        return redirect(url_for("admin"))
+    res = logic.assign(members, sv, pto, int(setting("year")))
+    conn = db()
+    for t in ("awards", "sv_review", "pto_denied"):
+        conn.execute(f"DELETE FROM {t}")
+    conn.executemany("INSERT INTO awards VALUES (:badge, :date, :code, :source, :choice)",
+                     res.awards)
+    conn.executemany("INSERT INTO sv_review VALUES (?, ?, ?)",
+                     [(x["badge"], x["reason"], json.dumps(x["choices"])) for x in res.sv_review])
+    conn.executemany("INSERT INTO pto_denied VALUES (:badge, :date, :code, :reason)",
+                     res.pto_denied)
+    set_setting("locked", 1)
+    set_setting("last_run", dt.datetime.now().strftime("%m/%d/%Y %I:%M %p"))
+    conn.commit()
+    flash(f"Sort and assign complete: {len(res.awards)} leave days awarded, "
+          f"{len(res.sv_review)} members need chief review, "
+          f"{len(res.pto_denied)} PTO days denied. Selections are now closed.", "ok")
+    return redirect(url_for("admin"))
+
+
+def stored_result() -> logic.Result:
+    q = db().execute
+    return logic.Result(
+        awards=[dict(r) for r in q("SELECT * FROM awards ORDER BY rowid")],
+        sv_review=[{"badge": r["badge"], "reason": r["reason"],
+                    "choices": json.loads(r["choices"])} for r in q("SELECT * FROM sv_review ORDER BY rowid")],
+        pto_denied=[dict(r) for r in q("SELECT * FROM pto_denied ORDER BY rowid")],
+    )
+
+
+@app.get("/admin/calendar.xlsx")
+@admin_required
+def admin_calendar():
+    if not setting("last_run"):
+        flash("Run sort and assign before downloading the calendar.", "error")
+        return redirect(url_for("admin"))
+    members = all_members()
+    submitted = {r["badge"] for r in db().execute("SELECT badge FROM submissions")}
+    year = int(setting("year"))
+    data = logic.calendar_workbook(members, stored_result(), year, submitted)
+    return send_file(BytesIO(data), as_attachment=True,
+                     download_name=f"BFD_Leave_Calendar_{year}.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+@app.get("/admin/template.xlsx")
+@admin_required
+def admin_template():
+    return send_file(BytesIO(logic.roster_template()), as_attachment=True,
+                     download_name="BFD_Roster_Template.xlsx",
+                     mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+init_db()
+
+if __name__ == "__main__":
+    port = int(os.environ.get("PORT", 8000))
+    try:
+        from waitress import serve
+        print(f"Serving on http://0.0.0.0:{port}")
+        serve(app, host="0.0.0.0", port=port)
+    except ImportError:
+        app.run(host="0.0.0.0", port=port)

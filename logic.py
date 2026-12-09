@@ -1,0 +1,459 @@
+"""Core rules for the Baytown Fire Department annual leave selection.
+
+Everything that decides *who works when* and *who gets what* lives here so it
+can be tested without the web layer.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import re
+from dataclasses import dataclass, field
+from io import BytesIO
+
+from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+from openpyxl.utils import get_column_letter
+
+# --------------------------------------------------------------------------
+# Rotation: B works 12/9/2026 + 12/10/2026, C the next two days, A the next
+# two, and the 6-day cycle repeats forever in both directions.
+# --------------------------------------------------------------------------
+ANCHOR = dt.date(2026, 12, 9)
+CYCLE = ["B", "B", "C", "C", "A", "A"]
+MAX_PER_DAY = 5
+LEAVE_CODES = ("SV", "V", "H")
+
+
+def battalion_on(day: dt.date) -> str:
+    return CYCLE[(day - ANCHOR).days % 6]
+
+
+def shift_index(day: dt.date) -> int:
+    """Sequential number of a shift within its battalion.
+
+    Day 1 and day 2 of a tour are n and n+1; the next tour (six days later)
+    continues at n+2, n+3. Consecutive shifts therefore differ by exactly 1.
+    """
+    offset = (day - ANCHOR).days
+    cycle_no, pos = divmod(offset, 6)
+    return cycle_no * 2 + (pos % 2)
+
+
+def next_shift(day: dt.date) -> dt.date:
+    """The same battalion's next shift after `day` (day 1 -> day 2 -> day 7)."""
+    pos = (day - ANCHOR).days % 6
+    return day + dt.timedelta(days=1 if pos % 2 == 0 else 5)
+
+
+def parse_iso(value: str) -> dt.date:
+    return dt.date.fromisoformat(str(value)[:10])
+
+
+def fmt(day: dt.date) -> str:
+    return day.strftime("%a %m/%d/%Y")
+
+
+# --------------------------------------------------------------------------
+# Validation of what a member submits
+# --------------------------------------------------------------------------
+def check_day(day: dt.date, battalion: str, year: int) -> str | None:
+    """Return an error message, or None when the day is acceptable."""
+    if day.year != year:
+        return f"{fmt(day)} is outside the {year} selection year."
+    on = battalion_on(day)
+    if on != battalion:
+        return f"{fmt(day)} is {'an' if on == 'A' else 'a'} {on}-Battalion day. You are on {battalion}-Battalion."
+    return None
+
+
+def check_sv_block(days: list[dt.date], battalion: str, year: int) -> str | None:
+    if len(days) not in (2, 4):
+        return "Seniority vacation must be exactly 2 or 4 shifts."
+    if len(set(days)) != len(days):
+        return "The same date was entered twice."
+    for d in days:
+        err = check_day(d, battalion, year)
+        if err:
+            return err
+    ordered = sorted(days)
+    for a, b in zip(ordered, ordered[1:]):
+        if shift_index(b) - shift_index(a) != 1:
+            return (f"{fmt(a)} and {fmt(b)} are not consecutive shifts. "
+                    f"The shift after {fmt(a)} is {fmt(next_shift(a))}.")
+    if shift_index(ordered[0]) % 2:
+        start = ordered[0] - dt.timedelta(days=1)
+        return (f"Seniority vacation must start on day 1 of a tour. {fmt(ordered[0])} is day 2; "
+                f"that tour starts {fmt(start)}.")
+    return None
+
+
+def check_submission(member: dict, sv: list[list[str]], pto: list[dict], year: int) -> list[str]:
+    errors: list[str] = []
+    batt = member["battalion"]
+    if len(sv) != 3:
+        errors.append("Three seniority vacation choices are required.")
+    blocks = []
+    for i, block in enumerate(sv, start=1):
+        try:
+            days = [parse_iso(x) for x in block]
+        except ValueError:
+            errors.append(f"SV choice {i} contains an invalid date.")
+            continue
+        err = check_sv_block(days, batt, year)
+        if err:
+            errors.append(f"SV choice {i}: {err}")
+        blocks.append(tuple(sorted(days)))
+    if len(set(blocks)) != len(blocks):
+        errors.append("Each SV choice must be different.")
+    seen = set()
+    for p in pto:
+        try:
+            d = parse_iso(p.get("date"))
+        except (TypeError, ValueError):
+            errors.append("A PTO entry has an invalid date.")
+            continue
+        if p.get("code") not in ("V", "H"):
+            errors.append(f"PTO on {fmt(d)} must be coded V or H.")
+        if d in seen:
+            errors.append(f"PTO on {fmt(d)} was entered twice.")
+        seen.add(d)
+        err = check_day(d, batt, year)
+        if err:
+            errors.append(f"PTO: {err}")
+    return errors
+
+
+# --------------------------------------------------------------------------
+# Roster import
+# --------------------------------------------------------------------------
+class RosterError(Exception):
+    pass
+
+
+def _norm(h) -> str:
+    return re.sub(r"[^a-z]", "", str(h or "").lower())
+
+
+def _to_date(v, row, col) -> dt.date:
+    if isinstance(v, dt.datetime):
+        return v.date()
+    if isinstance(v, dt.date):
+        return v
+    if isinstance(v, (int, float)):  # Excel serial number
+        return dt.date(1899, 12, 30) + dt.timedelta(days=int(v))
+    s = str(v or "").strip()
+    for f in ("%m/%d/%Y", "%m/%d/%y", "%Y-%m-%d", "%m-%d-%Y", "%d-%b-%Y", "%b %d, %Y", "%B %d, %Y"):
+        try:
+            return dt.datetime.strptime(s, f).date()
+        except ValueError:
+            pass
+    raise RosterError(f"Row {row}: cannot read {col} '{s}' as a date.")
+
+
+def _battalion(v, row) -> str:
+    s = re.sub(r"(?i)battalion|batt|shift|[^a-z]", "", str(v or "")).upper()
+    if s in ("A", "B", "C"):
+        return s
+    raise RosterError(f"Row {row}: battalion '{v}' must be A, B or C.")
+
+
+def rank_group(rank: str) -> int:
+    r = _norm(rank)
+    if "capt" in r or r == "cpt":
+        return 0
+    if "eng" in r or "driver" in r or r in ("do", "dvr"):
+        return 1
+    if "firefighter" in r or r.startswith("ff"):
+        return 2
+    return 3
+
+
+RANK_GROUP_NAMES = {0: "Captain", 1: "Engineer", 2: "Firefighter", 3: "Other"}
+
+
+def read_roster(data: bytes) -> list[dict]:
+    wb = load_workbook(BytesIO(data), data_only=True, read_only=True)
+    ws = wb.worksheets[0]
+    rows = list(ws.iter_rows(values_only=True))
+    # Find the header row (first row that mentions a badge column).
+    header_idx = next((i for i, r in enumerate(rows[:10])
+                       if any("badge" in _norm(c) for c in r)), None)
+    if header_idx is None:
+        raise RosterError("Could not find a header row with a 'Badge' column.")
+    headers = [_norm(c) for c in rows[header_idx]]
+
+    def col(*keys, exclude=()):
+        for i, h in enumerate(headers):
+            if any(k in h for k in keys) and not any(x in h for x in exclude):
+                return i
+        return None
+
+    c = {
+        "badge": col("badge"),
+        "battalion": col("battalion", "batt", "shift"),
+        "rankdate": col("rankdate", "dateofrank", "dateinrank", "promotion", "daterank"),
+        "hire": col("hire"),
+        "first": col("first"),
+        "last": col("last"),
+        "name": col("name", exclude=("first", "last")),
+    }
+    c["rank"] = next((i for i, h in enumerate(headers)
+                      if "rank" in h and i != c["rankdate"] and "date" not in h), None)
+    missing = [k for k in ("badge", "battalion", "rank", "hire", "rankdate") if c[k] is None]
+    if c["name"] is None and (c["first"] is None or c["last"] is None):
+        missing.append("name")
+    if missing:
+        raise RosterError("Missing column(s): " + ", ".join(missing) +
+                          ". Expected Name, Battalion, Badge, Rank, Hire Date, Rank Date.")
+
+    members, seen = [], set()
+    for n, r in enumerate(rows[header_idx + 1:], start=header_idx + 2):
+        if r is None or all(v in (None, "") for v in r):
+            continue
+        raw_badge = r[c["badge"]]
+        if isinstance(raw_badge, float):
+            raw_badge = int(raw_badge)
+        badge = str(raw_badge or "").strip()
+        if not badge.isdigit() or len(badge) > 4:
+            raise RosterError(f"Row {n}: badge '{badge}' is not a 4-digit number.")
+        badge = badge.zfill(4)
+        if badge in seen:
+            raise RosterError(f"Row {n}: badge {badge} appears more than once.")
+        seen.add(badge)
+        if c["name"] is not None:
+            name = str(r[c["name"]] or "").strip()
+            if "," in name:
+                last, first = [s.strip() for s in name.split(",", 1)]
+            else:
+                parts = name.split()
+                first, last = " ".join(parts[:-1]), (parts[-1] if parts else "")
+        else:
+            first = str(r[c["first"]] or "").strip()
+            last = str(r[c["last"]] or "").strip()
+        if not last:
+            raise RosterError(f"Row {n}: name is blank.")
+        members.append({
+            "badge": badge,
+            "first": first,
+            "last": last,
+            "battalion": _battalion(r[c["battalion"]], n),
+            "rank": str(r[c["rank"]] or "").strip(),
+            "hire_date": _to_date(r[c["hire"]], n, "hire date").isoformat(),
+            "rank_date": _to_date(r[c["rankdate"]], n, "rank date").isoformat(),
+        })
+    if not members:
+        raise RosterError("The roster has no members.")
+    return members
+
+
+# --------------------------------------------------------------------------
+# Sort and assign
+# --------------------------------------------------------------------------
+@dataclass
+class Result:
+    awards: list[dict] = field(default_factory=list)       # badge, date, code, source, choice
+    sv_review: list[dict] = field(default_factory=list)    # badge, reason, choices
+    pto_denied: list[dict] = field(default_factory=list)   # badge, date, code, reason
+
+
+def seniority_key(m: dict):
+    return (m["hire_date"], m["badge"])
+
+
+def pto_key(m: dict):
+    g = rank_group(m["rank"])
+    if g in (0, 1):
+        return (g, m["rank_date"], m["hire_date"], m["badge"])
+    return (g, m["hire_date"], m["badge"])
+
+
+def assign(members: dict[str, dict], sv: dict[str, list[list[str]]],
+           pto: dict[str, list[dict]], year: int, cap: int = MAX_PER_DAY) -> Result:
+    """members: badge -> member; sv: badge -> [choice1, choice2, choice3] (ISO dates);
+    pto: badge -> [{date, code}]."""
+    res = Result()
+    taken: dict[dt.date, list[str]] = {}
+    has_leave: dict[str, set] = {}
+
+    def grant(badge, day, code, source, choice=None):
+        taken.setdefault(day, []).append(badge)
+        has_leave.setdefault(badge, set()).add(day)
+        res.awards.append({"badge": badge, "date": day.isoformat(), "code": code,
+                           "source": source, "choice": choice})
+
+    # 1. Seniority vacation by hire date.
+    for m in sorted((members[b] for b in sv if b in members), key=seniority_key):
+        b = m["badge"]
+        notes = []
+        for i, block in enumerate(sv[b], start=1):
+            days = sorted(parse_iso(x) for x in block)
+            err = check_sv_block(days, m["battalion"], year)
+            if err:
+                notes.append(f"Choice {i} no longer valid: {err}")
+                continue
+            full = [d for d in days if len(taken.get(d, [])) >= cap]
+            if full:
+                notes.append(f"Choice {i} full on " + ", ".join(fmt(d) for d in full))
+                continue
+            for d in days:
+                grant(b, d, "SV", "SV", i)
+            break
+        else:
+            res.sv_review.append({"badge": b, "reason": "; ".join(notes),
+                                  "choices": sv[b]})
+
+    # 2. Single PTO by rank: captains, engineers (by rank date), firefighters (by hire date).
+    for m in sorted((members[b] for b in pto if b in members), key=pto_key):
+        b = m["badge"]
+        for p in sorted(pto[b], key=lambda p: p["date"]):
+            d = parse_iso(p["date"])
+            err = check_day(d, m["battalion"], year)
+            if err:
+                reason = err
+            elif d in has_leave.get(b, set()):
+                reason = "Already awarded SV that day"
+            elif len(taken.get(d, [])) >= cap:
+                reason = f"Day full ({cap} on leave)"
+            else:
+                grant(b, d, p["code"], "PTO")
+                continue
+            res.pto_denied.append({"badge": b, "date": d.isoformat(),
+                                   "code": p["code"], "reason": reason})
+    return res
+
+
+# --------------------------------------------------------------------------
+# Excel output
+# --------------------------------------------------------------------------
+NAVY = "333333"   # header fill: BFD dark grey
+RED = "CA0000"
+LIGHT = "F2F2F2"
+THIN = Side(style="thin", color="C8CDD6")
+
+
+def _style_header(ws, ncols):
+    for i in range(1, ncols + 1):
+        cell = ws.cell(row=1, column=i)
+        cell.font = Font(name="Calibri", bold=True, color="FFFFFF", size=11)
+        cell.fill = PatternFill("solid", fgColor=NAVY)
+        cell.alignment = Alignment(horizontal="center", vertical="center")
+    ws.freeze_panes = "A2"
+    ws.row_dimensions[1].height = 22
+
+
+def _sheet(wb, title, headers, rows, widths):
+    ws = wb.create_sheet(title)
+    ws.append(headers)
+    for r in rows:
+        ws.append(r)
+    _style_header(ws, len(headers))
+    for i, w in enumerate(widths, start=1):
+        ws.column_dimensions[get_column_letter(i)].width = w
+    for row in ws.iter_rows(min_row=2):
+        for cell in row:
+            cell.font = Font(name="Calibri", size=11)
+    return ws
+
+
+def short_name(m: dict) -> str:
+    initial = (m["first"][:1] + ".") if m["first"] else ""
+    return f"{m['last']}, {initial}".strip().rstrip(",")
+
+
+def calendar_workbook(members: dict[str, dict], res: Result, year: int,
+                      submitted: set[str]) -> bytes:
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Leave Calendar"
+    headers = ["Date", "Leave 1", "Leave 2", "Leave 3", "Leave 4", "Leave 5", "On Duty"]
+    ws.append(headers)
+    _style_header(ws, len(headers))
+
+    by_day: dict[str, list[dict]] = {}
+    for a in res.awards:
+        by_day.setdefault(a["date"], []).append(a)
+    # SV first, then PTO, each in the order it was awarded (seniority / rank order).
+    for v in by_day.values():
+        v.sort(key=lambda a: 0 if a["source"] == "SV" else 1)
+
+    batt_fill = {"A": "FFFFFF", "B": LIGHT, "C": "FFFFFF"}
+    day = dt.date(year, 1, 1)
+    r = 2
+    while day.year == year:
+        batt = battalion_on(day)
+        ws.cell(row=r, column=1, value=day).number_format = "ddd mm/dd/yyyy"
+        for j, a in enumerate(by_day.get(day.isoformat(), [])[:MAX_PER_DAY]):
+            ws.cell(row=r, column=2 + j, value=f"{short_name(members[a['badge']])} {a['code']}")
+        ws.cell(row=r, column=7, value=f"{batt}-Battalion")
+        for col in range(1, 8):
+            cell = ws.cell(row=r, column=col)
+            cell.font = Font(name="Calibri", size=11)
+            cell.border = Border(bottom=THIN)
+            cell.fill = PatternFill("solid", fgColor=batt_fill[batt])
+        day += dt.timedelta(days=1)
+        r += 1
+    ws.column_dimensions["A"].width = 17
+    for col in "BCDEF":
+        ws.column_dimensions[col].width = 22
+    ws.column_dimensions["G"].width = 13
+    ws.auto_filter.ref = f"A1:G{r - 1}"
+
+    def who(b):
+        m = members[b]
+        return [m["last"], m["first"], b, f"{m['battalion']}-Battalion", m["rank"]]
+
+    review_rows = []
+    for x in res.sv_review:
+        ch = [", ".join(fmt(parse_iso(d)) for d in sorted(c)) for c in x["choices"]]
+        ch += [""] * (3 - len(ch))
+        review_rows.append(who(x["badge"]) + [parse_iso(members[x["badge"]]["hire_date"])] + ch + [x["reason"]])
+    ws2 = _sheet(wb, "Chief Review - SV",
+                 ["Last", "First", "Badge", "Battalion", "Rank", "Hire Date",
+                  "1st Choice", "2nd Choice", "3rd Choice", "Why not awarded"],
+                 review_rows, [16, 14, 8, 13, 14, 12, 40, 40, 40, 60])
+    for row in ws2.iter_rows(min_row=2, min_col=6, max_col=6):
+        row[0].number_format = "mm/dd/yyyy"
+
+    denied_rows = [who(x["badge"]) + [parse_iso(x["date"]), x["code"], x["reason"]]
+                   for x in res.pto_denied]
+    ws3 = _sheet(wb, "PTO Denied", ["Last", "First", "Badge", "Battalion", "Rank",
+                                     "Date", "Code", "Reason"],
+                 denied_rows, [16, 14, 8, 13, 14, 16, 7, 50])
+    for row in ws3.iter_rows(min_row=2, min_col=6, max_col=6):
+        row[0].number_format = "ddd mm/dd/yyyy"
+
+    award_rows = sorted(
+        (who(a["badge"]) + [parse_iso(a["date"]), a["code"],
+                            f"SV choice {a['choice']}" if a["source"] == "SV" else "Single PTO"]
+         for a in res.awards),
+        key=lambda r: (r[0], r[1], r[5]))
+    ws4 = _sheet(wb, "Awards by Member", ["Last", "First", "Badge", "Battalion", "Rank",
+                                          "Date", "Code", "Basis"],
+                 award_rows, [16, 14, 8, 13, 14, 16, 7, 14])
+    for row in ws4.iter_rows(min_row=2, min_col=6, max_col=6):
+        row[0].number_format = "ddd mm/dd/yyyy"
+
+    missing = sorted((m for b, m in members.items() if b not in submitted),
+                     key=seniority_key)
+    _sheet(wb, "No Submission", ["Last", "First", "Badge", "Battalion", "Rank"],
+           [who(m["badge"]) for m in missing], [16, 14, 8, 13, 14])
+
+    buf = BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def roster_template() -> bytes:
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Roster"
+    ws.append(["Name", "Battalion", "Badge", "Rank", "Hire Date", "Rank Date"])
+    ws.append(["Smith, John", "A", "1234", "Captain", dt.date(2005, 3, 14), dt.date(2016, 7, 1)])
+    _style_header(ws, 6)
+    for col, w in zip("ABCDEF", [24, 11, 9, 14, 13, 13]):
+        ws.column_dimensions[col].width = w
+    for col in "EF":
+        ws[f"{col}2"].number_format = "mm/dd/yyyy"
+    buf = BytesIO()
+    wb.save(buf)
+    return buf.getvalue()

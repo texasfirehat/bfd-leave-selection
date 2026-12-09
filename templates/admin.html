@@ -1,0 +1,124 @@
+{% extends "base.html" %}
+{% block title %}Admin{% endblock %}
+{% block content %}
+<section class="hero hero-row">
+  <h1>Administration</h1>
+  <form method="post" action="{{ url_for('admin_logout') }}"><button class="btn btn-ghost">Sign out</button></form>
+</section>
+
+{% if default_password %}
+<div class="alert alert-error">The admin password is still the default. Set the <code>ADMIN_PASSWORD</code> environment variable before members use the site.</div>
+{% endif %}
+
+<div class="stats">
+  <div class="stat"><span class="stat-num">{{ members|length }}</span><span class="stat-label">Members on roster</span></div>
+  <div class="stat"><span class="stat-num">{{ submitted }}</span><span class="stat-label">Submitted</span></div>
+  <div class="stat"><span class="stat-num">{{ members|length - submitted }}</span><span class="stat-label">Not yet submitted</span></div>
+  <div class="stat"><span class="stat-num {{ 'ok' if not locked else 'warn' }}">{{ 'Open' if not locked else 'Closed' }}</span><span class="stat-label">Selections</span></div>
+</div>
+
+<div class="grid2">
+  <section class="card">
+    <h2>1 · Roster</h2>
+    <p class="muted">Excel (.xlsx) with columns for Name, Battalion, Badge, Rank, Hire Date and Rank Date. Name may be one column (“Last, First” or “First Last”) or separate First and Last columns. Uploading replaces the roster; submissions stay attached to badge numbers.</p>
+    <form method="post" action="{{ url_for('admin_roster') }}" enctype="multipart/form-data" class="row">
+      <input type="file" name="roster" accept=".xlsx,.xlsm" class="input">
+      <button class="btn btn-primary">Upload roster</button>
+    </form>
+    <p><a href="{{ url_for('admin_template') }}">Download a blank roster template</a></p>
+  </section>
+
+  <section class="card">
+    <h2>2 · Selection period</h2>
+    <form method="post" action="{{ url_for('admin_settings') }}" class="row">
+      <input type="hidden" name="action" value="year">
+      <label class="label-inline" for="year">Selection year</label>
+      <input class="input input-sm" id="year" name="year" type="number" value="{{ year }}">
+      <button class="btn">Save</button>
+    </form>
+    <form method="post" action="{{ url_for('admin_settings') }}" class="row">
+      {% if locked %}
+        <input type="hidden" name="action" value="unlock">
+        <span>Members cannot change selections.</span>
+        <button class="btn">Reopen selections</button>
+      {% else %}
+        <input type="hidden" name="action" value="lock">
+        <span>Members can submit and change selections.</span>
+        <button class="btn">Close selections</button>
+      {% endif %}
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>3 · Sort and assign</h2>
+    <p class="muted">Seniority vacation is awarded by hire date (1st, then 2nd, then 3rd choice). Single PTO is then awarded to captains by rank date, engineers by rank date, then firefighters by hire date. At most 5 members may be on leave each day. Running this closes selections; it can be run again and replaces earlier results.</p>
+    <form method="post" action="{{ url_for('admin_run') }}" onsubmit="return confirm('Run sort and assign now? Selections will be closed.')">
+      <button class="btn btn-primary btn-lg">Sort and assign</button>
+    </form>
+    {% if last_run %}
+    <p class="ran">Last run {{ last_run }}: <b>{{ counts.awards }}</b> leave days awarded · <b>{{ counts.review }}</b> SV for chief review · <b>{{ counts.denied }}</b> PTO denied</p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h2>4 · Results</h2>
+    {% if last_run %}
+    <p><a class="btn btn-primary" href="{{ url_for('admin_calendar') }}">Download leave calendar (Excel)</a></p>
+    <p class="muted">Sheets: Leave Calendar (dates in column A, five leave columns), Chief Review – SV, PTO Denied, Awards by Member, No Submission.</p>
+    <form method="post" action="{{ url_for('admin_settings') }}" class="row">
+      {% if published %}
+        <input type="hidden" name="action" value="unpublish">
+        <span class="ok">Members can see their results.</span>
+        <button class="btn">Hide results</button>
+      {% else %}
+        <input type="hidden" name="action" value="publish">
+        <span>Results are hidden from members.</span>
+        <button class="btn btn-primary">Post results to members</button>
+      {% endif %}
+    </form>
+    {% else %}
+    <p class="muted">Available after sort and assign has run.</p>
+    {% endif %}
+  </section>
+</div>
+
+<section class="card">
+  <h2>Roster and submissions <span class="muted small">(in seniority order)</span></h2>
+  {% if orphans %}<div class="alert alert-error">{{ orphans|length }} submission(s) belong to badges no longer on the roster and will be ignored: {{ orphans|join(', ') }}</div>{% endif %}
+  {% if members %}
+  <div class="table-wrap">
+  <table class="table">
+    <thead><tr><th>#</th><th>Name</th><th>Badge</th><th>Batt.</th><th>Rank</th><th>PTO group</th><th>Hire date</th><th>Rank date</th><th>Submitted</th><th>PTO days</th></tr></thead>
+    <tbody>
+    {% for m in members %}
+      <tr>
+        <td>{{ loop.index }}</td>
+        <td>{{ m.last }}, {{ m.first }}</td>
+        <td>{{ m.badge }}</td>
+        <td>{{ m.battalion }}</td>
+        <td>{{ m.rank }}</td>
+        <td>{{ group_names[rank_group(m.rank)] }}</td>
+        <td>{{ m.hire_date[5:7] }}/{{ m.hire_date[8:10] }}/{{ m.hire_date[:4] }}</td>
+        <td>{{ m.rank_date[5:7] }}/{{ m.rank_date[8:10] }}/{{ m.rank_date[:4] }}</td>
+        <td>{% if m.submitted_at %}<span class="pill pill-ok">{{ m.submitted_at[:10] }}</span>{% else %}<span class="pill">—</span>{% endif %}</td>
+        <td>{{ m.pto_count if m.submitted_at else '' }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  <p class="muted">No roster loaded yet.</p>
+  {% endif %}
+</section>
+
+<section class="card danger">
+  <h2>Start over</h2>
+  <form method="post" action="{{ url_for('admin_settings') }}" class="row">
+    <input type="hidden" name="action" value="clear">
+    <span>Delete every member's selections and all results. Type <b>CLEAR</b> to confirm.</span>
+    <input class="input input-sm" name="confirm" autocomplete="off">
+    <button class="btn btn-danger">Delete selections</button>
+  </form>
+</section>
+{% endblock %}
