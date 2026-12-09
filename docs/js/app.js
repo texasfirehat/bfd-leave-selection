@@ -6,6 +6,39 @@
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const ORD = ["1st", "2nd", "3rd"];
+
+  // ---- Branded "are you sure?" dialog. Resolves true (OK) or false (Cancel / Esc / click outside). ----
+  function confirmModal({ title, body, ok, cancel = "Cancel" }) {
+    return new Promise((resolve) => {
+      const wrap = document.createElement("div");
+      wrap.className = "modal-backdrop";
+      wrap.innerHTML = `<div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="modal-title" aria-describedby="modal-body">
+        <h2 id="modal-title">${esc(title)}</h2><div id="modal-body">${body}</div>
+        <div class="actions"><button type="button" class="btn" data-no>${esc(cancel)}</button>
+          <button type="button" class="btn btn-red" data-yes>${esc(ok)}</button></div></div>`;
+      const btns = [...wrap.querySelectorAll("button")];
+      const prev = document.activeElement;
+      const key = (e) => {
+        if (e.key === "Escape") { e.preventDefault(); done(false); }
+        if (e.key === "Tab") {  // keep focus inside the dialog
+          e.preventDefault();
+          const i = btns.indexOf(document.activeElement);
+          btns[(i + (e.shiftKey ? btns.length - 1 : 1)) % btns.length].focus();
+        }
+      };
+      const done = (v) => {
+        wrap.remove(); document.removeEventListener("keydown", key, true);
+        if (prev && prev.focus) prev.focus();
+        resolve(v);
+      };
+      wrap.addEventListener("click", (e) => { if (e.target === wrap) done(false); });
+      wrap.querySelector("[data-no]").onclick = () => done(false);
+      wrap.querySelector("[data-yes]").onclick = () => done(true);
+      document.addEventListener("keydown", key, true);
+      document.body.appendChild(wrap);
+      wrap.querySelector("[data-no]").focus();
+    });
+  }
   const { fmt, fmtShort, battOn, shiftIdx, nextShift, prevShift, addDays, isDay1, mod } = R;
   const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   const main = $("#main");
@@ -174,6 +207,7 @@
   }
 
   function svStep(S, i) {
+    if (S.svDeclined) return declinedStep(S);
     const cur = S.sv[i], others = S.sv.filter((_, j) => j !== i).flat();
     const status = ["No shifts selected yet.",
       "1 shift selected. Add at least one more consecutive shift.",
@@ -189,6 +223,7 @@
     }
     return `<section class="card" id="step">${progress(i)}
       <div class="step-head"><span class="step-tag">Step ${i + 1} of ${STEPS}</span><h2>Seniority vacation · ${ORD[i]} choice</h2></div>
+      ${declineBox(S)}
       <p>Choose <b>2 or 4 consecutive ${S.m.battalion}-Battalion shifts</b> ${periodText(S.period)}. Because shifts are 48 hours on and 96 off,
         SV must <b>start on day 1 of a tour</b>: 2 shifts are days 1 and 2, and 4 shifts are days 1, 2, 7 and 8 — for example ${exampleTour(S).map(fmt).join(", ")}.</p>
       <div class="row"><input type="date" id="date" class="input" min="${S.period.start}" max="${S.period.end}">
@@ -228,6 +263,8 @@
     render(S);
   }
   function bindSv(S, i, root) {
+    bindDecline(S, root);
+    if (S.svDeclined) { $("#next", root).onclick = () => goStep(S, 3); return; }
     const go = () => addSv(S, i, $("#date", root).value);
     $("#add", root).onclick = go;
     $("#date", root).addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
@@ -296,14 +333,46 @@
     const c = $("#cancel", root); if (c) c.onclick = () => { S.pending = null; render(S); };
     $$("[data-rm]", root).forEach((b) => b.onclick = () => { S.pto = S.pto.filter((p) => p.date !== b.dataset.rm); render(S); });
     bindCalendar(S, root, (iso) => checkPto(S, iso));
-    $("#back", root).onclick = () => goStep(S, 2);
+    $("#back", root).onclick = () => goStep(S, S.svDeclined ? 0 : 2);
     $("#next", root).onclick = () => goStep(S, 4);
+  }
+
+  // ---- Declining seniority vacation ----
+  const declineBox = (S) => `<label class="decline"><input type="checkbox" id="decline-sv" ${S.svDeclined ? "checked" : ""}>
+      <span><b>Decline SV</b> — I do not want seniority vacation ${periodText(S.period)}.</span></label>`;
+  function declinedStep(S) {
+    return `<section class="card" id="step">${progress(0)}
+      <div class="step-head"><span class="step-tag">Step 1 of ${STEPS}</span><h2>Seniority vacation</h2></div>
+      ${declineBox(S)}
+      <div class="alert alert-ok">You have declined seniority vacation. Uncheck the box above if you change your mind.</div>
+      <div class="actions"><span></span><button type="button" class="btn btn-red btn-lg" id="next">Continue to single PTO ›</button></div>
+    </section>`;
+  }
+  function bindDecline(S, root) {
+    const box = $("#decline-sv", root);
+    box.onchange = async () => {
+      if (!box.checked) { S.svDeclined = false; goStep(S, 0); return; }
+      const hadDates = S.sv.some((c) => c.length);
+      const yes = await confirmModal({
+        title: "Decline seniority vacation?",
+        body: `<p>Are you sure you want to decline seniority vacation ${esc(periodText(S.period))}?</p>
+          <p>You will not be considered for SV in this selection${hadDates ? ", and the SV dates you entered will be cleared" : ""}.
+          You can still request single PTO days, and you can change your mind until selections close.</p>`,
+        ok: "Yes, decline SV", cancel: "No, keep SV",
+      });
+      if (!yes) { box.checked = false; return; }
+      S.svDeclined = true; S.sv = [[], [], []]; S.returnToReview = false;
+      goStep(S, 3);
+    };
   }
 
   function summaryHtml(S, editable) {
     const edit = (n) => (editable ? `<button type="button" class="btn-link" data-edit="${n}">Edit</button>` : "");
-    return `<h3>Seniority vacation</h3><ul class="list">
-      ${S.sv.map((c, i) => `<li><span><span class="rank">${ORD[i]}</span>${c.map(fmt).join(" · ")} <span class="muted">(${c.length} shifts)</span></span>${edit(i)}</li>`).join("")}</ul>
+    const sv = S.svDeclined
+      ? `<h3>Seniority vacation ${edit(0)}</h3><p><span class="pill pill-err">Declined</span> You chose not to take seniority vacation.</p>`
+      : `<h3>Seniority vacation</h3><ul class="list">
+      ${S.sv.map((c, i) => `<li><span><span class="rank">${ORD[i]}</span>${c.map(fmt).join(" · ")} <span class="muted">(${c.length} shifts)</span></span>${edit(i)}</li>`).join("")}</ul>`;
+    return `${sv}
       <h3>Single PTO days ${edit(3)}</h3>
       ${S.pto.length ? `<ul class="list">${S.pto.map((p) => `<li><span>${fmt(p.date)}</span><span class="pill pill-code">${p.code}</span></li>`).join("")}</ul>` : `<p class="muted">None.</p>`}`;
   }
@@ -322,7 +391,7 @@
     $("#back", root).onclick = () => goStep(S, 3);
     $("#submit", root).onclick = async (e) => {
       e.target.disabled = true;
-      const r = await Store.submit(S.m.badge, S.sv, S.pto);
+      const r = await Store.submit(S.m.badge, S.svDeclined ? [] : S.sv, S.pto, !!S.svDeclined);
       if (r.ok) { S.errors = null; S.submittedAt = r.submittedAt; goStep(S, 5); }
       else { S.errors = r.errors; render(S); }
     };
@@ -365,6 +434,7 @@
     const S = { m: d.member, period: d.period, locked: d.locked, sv: [[], [], []], pto: [], step: 0, calMonth: monthKey(d.period.start) };
     if (d.submission) {
       Object.assign(S, { sv: d.submission.sv, pto: d.submission.pto, submittedAt: d.submission.submittedAt, step: 4 });
+      S.svDeclined = !!d.submission.svDeclined; if (S.svDeclined) S.sv = [[], [], []];
       S.banner = `You already submitted on ${new Date(S.submittedAt).toLocaleDateString()}. Your selections are loaded below — change anything with Edit, then submit again. Nothing changes until you click Submit.`;
     }
     render(S);
@@ -388,6 +458,7 @@
     if (!r || !r.published) { flow.innerHTML = alertBox("error", "Results are not available."); return; }
     const sv = r.awards.filter((a) => a.source === "SV"), pto = r.awards.filter((a) => a.source === "PTO");
     const svHtml = !r.submitted ? "<p>No selections were submitted for this badge.</p>"
+      : r.svDeclined ? `<p><span class="pill pill-err">Declined</span> You declined seniority vacation.</p>`
       : sv.length ? `${alertBox("ok", `Awarded your ${ORD[sv[0].choice - 1]} choice.`)}
           <ul class="list">${sv.map((a) => `<li><span>${fmt(a.date)}</span><span class="pill pill-code">SV</span></li>`).join("")}</ul>`
       : alertBox("error", "None of your three choices could be awarded. Your request has been referred to the Chief for review.");
@@ -448,6 +519,7 @@
     $("#brand-year").textContent = R.periodLabel(period);
     const members = Object.values(db.members).sort(R.bySeniority);
     const submitted = members.filter((m) => db.submissions[m.badge]).length;
+    const declined = members.filter((m) => db.submissions[m.badge] && db.submissions[m.badge].svDeclined);
     const res = db.results;
     const f = flash; flash = null;
     const demo = Store.mode === "local";
@@ -488,16 +560,22 @@
           ${st.lastRun && res ? `<p class="ran">Last run ${new Date(st.lastRun).toLocaleString()}: <b>${res.awards.length}</b> leave days awarded · <b>${res.svReview.length}</b> SV for chief review · <b>${res.ptoDenied.length}</b> PTO denied</p>` : ""}</section>
         <section class="card"><h2>4 · Results</h2>
           ${res ? `<p><button class="btn btn-primary" id="calendar">Download leave calendar (Excel)</button></p>
-            <p class="muted">Sheets: Leave Calendar (dates in column A, five leave columns), Chief Review – SV, PTO Denied, Awards by Member, No Submission.</p>
+            <p class="muted">Sheets: Leave Calendar (dates in column A, five leave columns), Chief Review – SV, PTO Denied, Awards by Member, SV Declined, No Submission.</p>
             <div class="row"><span class="${st.published ? "ok" : ""}">${st.published ? "Members can see their results." : "Results are hidden from members."}</span>
               <button class="btn ${st.published ? "" : "btn-primary"}" id="publish">${st.published ? "Hide results" : "Post results to members"}</button></div>`
             : `<p class="muted">Available after sort and assign has run.</p>`}</section>
       </div>
+      <section class="card" id="declined"><h2>Declined SV <span class="pill ${declined.length ? "pill-err" : ""}">${declined.length}</span></h2>
+        ${declined.length ? `<p class="muted">These members chose not to take seniority vacation. They are left out of the SV round and are not sent to chief review; any single PTO they asked for is still processed.</p>
+          <div class="table-wrap"><table class="table"><thead><tr><th>Name</th><th>Badge</th><th>Batt.</th><th>Rank</th><th>Hire date</th><th>Declined on</th></tr></thead><tbody>
+          ${declined.map((m) => `<tr><td>${esc(m.last)}, ${esc(m.first)}</td><td>${m.badge}</td><td>${m.battalion}</td><td>${esc(m.rank)}</td><td>${fmtShort(m.hire_date)}</td>
+            <td>${new Date(db.submissions[m.badge].submittedAt).toLocaleDateString()}</td></tr>`).join("")}</tbody></table></div>`
+          : `<p class="muted">No one has declined seniority vacation.</p>`}</section>
       <section class="card"><h2>Roster and submissions <span class="muted small">(in seniority order)</span></h2>
-        ${members.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>#</th><th>Name</th><th>Badge</th><th>Batt.</th><th>Rank</th><th>PTO group</th><th>Hire date</th><th>Rank date</th><th>Submitted</th><th>PTO days</th></tr></thead><tbody>
+        ${members.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>#</th><th>Name</th><th>Badge</th><th>Batt.</th><th>Rank</th><th>PTO group</th><th>Hire date</th><th>Rank date</th><th>Submitted</th><th>SV</th><th>PTO days</th></tr></thead><tbody>
           ${members.map((m, i) => { const s = db.submissions[m.badge]; return `<tr><td>${i + 1}</td><td>${esc(m.last)}, ${esc(m.first)}</td><td>${m.badge}</td><td>${m.battalion}</td><td>${esc(m.rank)}</td>
             <td>${R.RANK_GROUP_NAMES[R.rankGroup(m.rank)]}</td><td>${fmtShort(m.hire_date)}</td><td>${fmtShort(m.rank_date)}</td>
-            <td>${s ? `<span class="pill pill-ok">${new Date(s.submittedAt).toLocaleDateString()}</span>` : '<span class="pill">—</span>'}</td><td>${s ? s.pto.length : ""}</td></tr>`; }).join("")}
+            <td>${s ? `<span class="pill pill-ok">${new Date(s.submittedAt).toLocaleDateString()}</span>` : '<span class="pill">—</span>'}</td><td>${s ? (s.svDeclined ? '<span class="pill pill-err">Declined</span>' : "3 choices") : ""}</td><td>${s ? s.pto.length : ""}</td></tr>`; }).join("")}
           </tbody></table></div>` : `<p class="muted">No roster loaded yet.</p>`}</section>
       <section class="card danger"><h2>Start over</h2>
         <div class="row"><span>Delete every member's selections and all results. Type <b>CLEAR</b> to confirm.</span>
@@ -510,10 +588,12 @@
       $("#fill").onclick = async () => {
         const r = R.rng(Date.now() % 100000), map = {};
         members.filter((m) => !db.submissions[m.badge]).forEach((m) => {
-          map[m.badge] = { ...R.randomSubmission(m, period, r), submittedAt: new Date().toISOString() };
+          const x = R.randomSubmission(m, period, r), svDeclined = r() < 0.12;  // about 1 in 8 decline SV
+          map[m.badge] = { sv: svDeclined ? [] : x.sv, pto: x.pto, svDeclined, submittedAt: new Date().toISOString() };
         });
         await Store.addSubmissions(map);
-        setFlash("ok", `Random selections added for ${Object.keys(map).length} members. They crowd the first weeks of the selection period so the 5-per-day limit kicks in.`);
+        const nd = Object.values(map).filter((x) => x.svDeclined).length;
+        setFlash("ok", `Random selections added for ${Object.keys(map).length} members (${nd} declined SV). They crowd the first weeks of the selection period so the 5-per-day limit kicks in.`);
         again();
       };
       $("#reset").onclick = async () => { if (confirm("Erase the roster, all selections and results in this demo?")) { await Store.resetAll(); setFlash("ok", "Demo reset."); again(); } };
@@ -558,7 +638,8 @@
     };
     if (res) {
       $("#calendar").onclick = async () => {
-        const wb = R.buildCalendar(await loadExcel(), db.members, res, period, new Set(Object.keys(db.submissions)));
+        const wb = R.buildCalendar(await loadExcel(), db.members, res, period, new Set(Object.keys(db.submissions)),
+          Object.fromEntries(Object.entries(db.submissions).filter(([, x]) => x.svDeclined).map(([b, x]) => [b, x.submittedAt])));
         const label = R.periodLabel(period);
         download(wb, `BFD_Leave_Calendar_${/^\d{4}$/.test(label) ? label : `${period.start}_to_${period.end}`}.xlsx`);
       };

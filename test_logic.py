@@ -152,6 +152,23 @@ class Workbook_(unittest.TestCase):
         self.assertIn("Chief Review - SV", wb.sheetnames)
 
 
+class Decline(unittest.TestCase):
+    def test_submission_rules(self):
+        m = mk("0001", "B", "Captain", "2000-01-01")
+        self.assertEqual(L.check_submission(m, [], [], P27, sv_declined=True), [])
+        self.assertIn("Three", L.check_submission(m, [], [], P27)[0])
+        d = D(2027, 1, 2)
+        blk = [d.isoformat(), (d + dt.timedelta(1)).isoformat()]
+        self.assertIn("declined", L.check_submission(m, [blk], [], P27, sv_declined=True)[0])
+
+    def test_declined_sheet(self):
+        m = {"0001": mk("0001", "B", "Captain", "2000-01-01", last="Smith")}
+        wb = load_workbook(BytesIO(L.calendar_workbook(m, L.Result(), P27, {"0001"}, {"0001": "2026-12-20T10:00:00"})))
+        ws = wb["SV Declined"]
+        self.assertEqual([c.value for c in ws[2]][:3], ["Smith", "F0001", "0001"])
+        self.assertEqual(ws["G2"].value.date(), D(2026, 12, 20))
+
+
 class Period(unittest.TestCase):
     FY = (D(2026, 10, 1), D(2027, 9, 30))
 

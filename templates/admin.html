@@ -67,7 +67,7 @@
     <h2>4 · Results</h2>
     {% if last_run %}
     <p><a class="btn btn-primary" href="{{ url_for('admin_calendar') }}">Download leave calendar (Excel)</a></p>
-    <p class="muted">Sheets: Leave Calendar (dates in column A, five leave columns), Chief Review – SV, PTO Denied, Awards by Member, No Submission.</p>
+    <p class="muted">Sheets: Leave Calendar (dates in column A, five leave columns), Chief Review – SV, PTO Denied, Awards by Member, SV Declined, No Submission.</p>
     <form method="post" action="{{ url_for('admin_settings') }}" class="row">
       {% if published %}
         <input type="hidden" name="action" value="unpublish">
@@ -85,13 +85,34 @@
   </section>
 </div>
 
+<section class="card" id="declined">
+  <h2>Declined SV <span class="pill {{ 'pill-err' if declined else '' }}">{{ declined|length }}</span></h2>
+  {% if declined %}
+  <p class="muted">These members chose not to take seniority vacation. They are left out of the SV round and are not sent to chief review; any single PTO they asked for is still processed.</p>
+  <div class="table-wrap">
+  <table class="table">
+    <thead><tr><th>Name</th><th>Badge</th><th>Batt.</th><th>Rank</th><th>Hire date</th><th>Declined on</th></tr></thead>
+    <tbody>
+    {% for m in declined %}
+      <tr><td>{{ m.last }}, {{ m.first }}</td><td>{{ m.badge }}</td><td>{{ m.battalion }}</td><td>{{ m.rank }}</td>
+        <td>{{ m.hire_date[5:7] }}/{{ m.hire_date[8:10] }}/{{ m.hire_date[:4] }}</td>
+        <td>{{ m.submitted_at[5:7] }}/{{ m.submitted_at[8:10] }}/{{ m.submitted_at[:4] }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  <p class="muted">No one has declined seniority vacation.</p>
+  {% endif %}
+</section>
+
 <section class="card">
   <h2>Roster and submissions <span class="muted small">(in seniority order)</span></h2>
   {% if orphans %}<div class="alert alert-error">{{ orphans|length }} submission(s) belong to badges no longer on the roster and will be ignored: {{ orphans|join(', ') }}</div>{% endif %}
   {% if members %}
   <div class="table-wrap">
   <table class="table">
-    <thead><tr><th>#</th><th>Name</th><th>Badge</th><th>Batt.</th><th>Rank</th><th>PTO group</th><th>Hire date</th><th>Rank date</th><th>Submitted</th><th>PTO days</th></tr></thead>
+    <thead><tr><th>#</th><th>Name</th><th>Badge</th><th>Batt.</th><th>Rank</th><th>PTO group</th><th>Hire date</th><th>Rank date</th><th>Submitted</th><th>SV</th><th>PTO days</th></tr></thead>
     <tbody>
     {% for m in members %}
       <tr>
@@ -104,6 +125,7 @@
         <td>{{ m.hire_date[5:7] }}/{{ m.hire_date[8:10] }}/{{ m.hire_date[:4] }}</td>
         <td>{{ m.rank_date[5:7] }}/{{ m.rank_date[8:10] }}/{{ m.rank_date[:4] }}</td>
         <td>{% if m.submitted_at %}<span class="pill pill-ok">{{ m.submitted_at[:10] }}</span>{% else %}<span class="pill">—</span>{% endif %}</td>
+        <td>{% if m.sv_declined %}<span class="pill pill-err">Declined</span>{% elif m.submitted_at %}3 choices{% endif %}</td>
         <td>{{ m.pto_count if m.submitted_at else '' }}</td>
       </tr>
     {% endfor %}

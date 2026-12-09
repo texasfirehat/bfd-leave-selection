@@ -26,7 +26,8 @@ CREATE TABLE IF NOT EXISTS members (
   badge TEXT PRIMARY KEY, first TEXT, last TEXT, battalion TEXT,
   rank TEXT, hire_date TEXT, rank_date TEXT);
 CREATE TABLE IF NOT EXISTS submissions (
-  badge TEXT PRIMARY KEY, sv TEXT NOT NULL, pto TEXT NOT NULL, submitted_at TEXT);
+  badge TEXT PRIMARY KEY, sv TEXT NOT NULL, pto TEXT NOT NULL, submitted_at TEXT,
+  sv_declined INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS awards (
   badge TEXT, date TEXT, code TEXT, source TEXT, choice INTEGER);
 CREATE TABLE IF NOT EXISTS sv_review (badge TEXT, reason TEXT, choices TEXT);
@@ -51,6 +52,9 @@ def _close(_):
 def init_db():
     conn = sqlite3.connect(DB_PATH)
     conn.executescript(SCHEMA)
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(submissions)")}
+    if "sv_declined" not in cols:  # database created before members could decline SV
+        conn.execute("ALTER TABLE submissions ADD COLUMN sv_declined INTEGER NOT NULL DEFAULT 0")
     # Selection period defaults to the calendar year after the rotation anchor
     # (or to the year an older database stored, if any).
     old_year = conn.execute("SELECT value FROM settings WHERE key='year'").fetchone()
@@ -131,7 +135,8 @@ def api_member(badge):
         period={"start": setting("period_start"), "end": setting("period_end")},
         locked=setting("locked") == "1",
         submission=(dict(sv=json.loads(sub["sv"]), pto=json.loads(sub["pto"]),
-                         submitted_at=sub["submitted_at"]) if sub else None),
+                         submitted_at=sub["submitted_at"], sv_declined=bool(sub["sv_declined"]))
+                    if sub else None),
     )
 
 
@@ -146,17 +151,18 @@ def api_submit():
         return jsonify(ok=False, errors=["Unknown badge number."]), 404
     sv = data.get("sv") or []
     pto = data.get("pto") or []
+    declined = bool(data.get("sv_declined"))
     if not isinstance(sv, list) or not isinstance(pto, list):
         return jsonify(ok=False, errors=["Malformed submission."]), 400
-    errors = logic.check_submission(m, sv, pto, period())
+    errors = logic.check_submission(m, sv, pto, period(), declined)
     if errors:
         return jsonify(ok=False, errors=errors), 400
     sv = [sorted(block) for block in sv]
     pto = sorted(({"date": p["date"][:10], "code": p["code"]} for p in pto),
                  key=lambda p: p["date"])
     now = dt.datetime.now().isoformat(timespec="seconds")
-    db().execute("INSERT OR REPLACE INTO submissions VALUES (?, ?, ?, ?)",
-                 (badge, json.dumps(sv), json.dumps(pto), now))
+    db().execute("INSERT OR REPLACE INTO submissions (badge, sv, pto, submitted_at, sv_declined) "
+                 "VALUES (?, ?, ?, ?, ?)", (badge, json.dumps(sv), json.dumps(pto), now, int(declined)))
     db().commit()
     return jsonify(ok=True, submitted_at=now)
 
@@ -174,9 +180,10 @@ def api_results(badge):
     denied = [dict(r) for r in q("SELECT date, code, reason FROM pto_denied "
                                  "WHERE badge=? ORDER BY date", (badge,))]
     review = q("SELECT reason FROM sv_review WHERE badge=?", (badge,)).fetchone()
-    submitted = q("SELECT 1 FROM submissions WHERE badge=?", (badge,)).fetchone() is not None
+    sub = q("SELECT sv_declined FROM submissions WHERE badge=?", (badge,)).fetchone()
     return jsonify(published=True, member=m, awards=awards, denied=denied,
-                   sv_review=review["reason"] if review else None, submitted=submitted)
+                   sv_review=review["reason"] if review else None, submitted=sub is not None,
+                   sv_declined=bool(sub and sub["sv_declined"]))
 
 
 # --------------------------------------------------------------------------
@@ -207,6 +214,8 @@ def admin():
         s = subs.get(m["badge"])
         m["submitted_at"] = s["submitted_at"] if s else None
         m["pto_count"] = len(json.loads(s["pto"])) if s else 0
+        m["sv_declined"] = bool(s and s["sv_declined"])
+    declined = [m for m in members if m["sv_declined"]]
     orphans = [b for b in subs if b not in {m["badge"] for m in members}]
     counts = {
         "awards": db().execute("SELECT COUNT(*) FROM awards").fetchone()[0],
@@ -214,7 +223,7 @@ def admin():
         "denied": db().execute("SELECT COUNT(*) FROM pto_denied").fetchone()[0],
     }
     return render_template(
-        "admin.html", members=members, submitted=sum(1 for m in members if m["submitted_at"]),
+        "admin.html", members=members, declined=declined, submitted=sum(1 for m in members if m["submitted_at"]),
         orphans=orphans, locked=setting("locked") == "1",
         published=setting("published") == "1", last_run=setting("last_run"),
         counts=counts, default_password=ADMIN_PASSWORD == "changeme",
@@ -310,7 +319,8 @@ def load_inputs():
     sv, pto = {}, {}
     for r in db().execute("SELECT * FROM submissions"):
         if r["badge"] in members:
-            sv[r["badge"]] = json.loads(r["sv"])
+            if not r["sv_declined"]:  # members who declined SV take no part in the SV round
+                sv[r["badge"]] = json.loads(r["sv"])
             pto[r["badge"]] = json.loads(r["pto"])
     return members, sv, pto
 
@@ -358,9 +368,11 @@ def admin_calendar():
         flash("Run sort and assign before downloading the calendar.", "error")
         return redirect(url_for("admin"))
     members = all_members()
-    submitted = {r["badge"] for r in db().execute("SELECT badge FROM submissions")}
+    rows = db().execute("SELECT badge, submitted_at, sv_declined FROM submissions").fetchall()
+    submitted = {r["badge"] for r in rows}
+    declined = {r["badge"]: r["submitted_at"] for r in rows if r["sv_declined"]}
     p = period()
-    data = logic.calendar_workbook(members, stored_result(), p, submitted)
+    data = logic.calendar_workbook(members, stored_result(), p, submitted, declined)
     label = logic.period_label(p)
     name = label if label.isdigit() else f"{p[0].isoformat()}_to_{p[1].isoformat()}"
     return send_file(BytesIO(data), as_attachment=True,

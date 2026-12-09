@@ -111,10 +111,15 @@ def check_sv_block(days: list[dt.date], battalion: str, period: Period) -> str |
     return None
 
 
-def check_submission(member: dict, sv: list[list[str]], pto: list[dict], period: Period) -> list[str]:
+def check_submission(member: dict, sv: list[list[str]], pto: list[dict], period: Period,
+                     sv_declined: bool = False) -> list[str]:
+    """A member either makes three SV choices or declines SV (and then makes none)."""
     errors: list[str] = []
     batt = member["battalion"]
-    if len(sv) != 3:
+    if sv_declined:
+        if sv:
+            errors.append("Seniority vacation was declined, so no SV choices can be entered.")
+    elif len(sv) != 3:
         errors.append("Three seniority vacation choices are required.")
     blocks = []
     for i, block in enumerate(sv, start=1):
@@ -385,7 +390,8 @@ def short_name(m: dict) -> str:
 
 
 def calendar_workbook(members: dict[str, dict], res: Result, period: Period,
-                      submitted: set[str]) -> bytes:
+                      submitted: set[str], declined: dict[str, str] | None = None) -> bytes:
+    """declined: badge -> when the member submitted (declining SV)."""
     wb = Workbook()
     ws = wb.active
     ws.title = "Leave Calendar"
@@ -454,6 +460,15 @@ def calendar_workbook(members: dict[str, dict], res: Result, period: Period,
                  award_rows, [16, 14, 8, 13, 14, 16, 7, 14])
     for row in ws4.iter_rows(min_row=2, min_col=6, max_col=6):
         row[0].number_format = "ddd mm/dd/yyyy"
+
+    declined = declined or {}
+    dec = sorted((members[b] for b in declined if b in members), key=seniority_key)
+    ws5 = _sheet(wb, "SV Declined", ["Last", "First", "Badge", "Battalion", "Rank", "Hire Date", "Declined On"],
+                 [who(m["badge"]) + [parse_iso(m["hire_date"]), parse_iso(declined[m["badge"]])] for m in dec],
+                 [16, 14, 8, 13, 14, 12, 13])
+    for row in ws5.iter_rows(min_row=2, min_col=6, max_col=7):
+        for cell in row:
+            cell.number_format = "mm/dd/yyyy"
 
     missing = sorted((m for b, m in members.items() if b not in submitted),
                      key=seniority_key)

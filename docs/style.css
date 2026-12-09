@@ -187,3 +187,17 @@ nav a.active { background: rgba(255,255,255,.14); color: #fff; box-shadow: inset
 .cal-day.out { background: repeating-linear-gradient(135deg, #f4f4f4 0 6px, #ebebeb 6px 12px); color: #b5b5b5; border-color: transparent; }
 .cal-legend .lg-out { background: repeating-linear-gradient(135deg, #f4f4f4 0 3px, #dcdcdc 3px 6px); border: 1px solid #d0d0d0; }
 .period-form .input[type=date] { width: 170px; }
+
+/* Decline SV */
+.decline { display: flex; gap: 10px; align-items: flex-start; margin: 4px 0 14px; padding: 10px 14px; border: 1px solid var(--line);
+  border-radius: 8px; background: #fafafa; cursor: pointer; }
+.decline input { width: 20px; height: 20px; margin: 1px 0 0; accent-color: var(--brand-red); flex: none; cursor: pointer; }
+.decline:has(input:checked) { border-color: var(--brand-red); background: #fff5f5; }
+
+/* Confirmation dialog */
+.modal-backdrop { position: fixed; inset: 0; z-index: 100; background: rgba(0,0,0,.5); display: flex; align-items: center; justify-content: center; padding: 20px; }
+.modal { background: #fff; border-radius: 12px; border-top: 6px solid var(--brand-red); max-width: 480px; width: 100%; padding: 22px 24px 18px;
+  box-shadow: 0 20px 50px rgba(0,0,0,.3); }
+.modal h2 { margin: 0 0 8px; font-size: 22px; color: var(--ink); }
+.modal p { margin: 8px 0; }
+.modal .actions { justify-content: flex-end; }

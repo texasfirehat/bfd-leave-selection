@@ -6,6 +6,39 @@
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const ORD = ["1st", "2nd", "3rd"];
 
+  // ---- Branded "are you sure?" dialog. Resolves true (OK) or false (Cancel / Esc / click outside). ----
+  function confirmModal({ title, body, ok, cancel = "Cancel" }) {
+    return new Promise((resolve) => {
+      const wrap = document.createElement("div");
+      wrap.className = "modal-backdrop";
+      wrap.innerHTML = `<div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="modal-title" aria-describedby="modal-body">
+        <h2 id="modal-title">${esc(title)}</h2><div id="modal-body">${body}</div>
+        <div class="actions"><button type="button" class="btn" data-no>${esc(cancel)}</button>
+          <button type="button" class="btn btn-red" data-yes>${esc(ok)}</button></div></div>`;
+      const btns = [...wrap.querySelectorAll("button")];
+      const prev = document.activeElement;
+      const key = (e) => {
+        if (e.key === "Escape") { e.preventDefault(); done(false); }
+        if (e.key === "Tab") {  // keep focus inside the dialog
+          e.preventDefault();
+          const i = btns.indexOf(document.activeElement);
+          btns[(i + (e.shiftKey ? btns.length - 1 : 1)) % btns.length].focus();
+        }
+      };
+      const done = (v) => {
+        wrap.remove(); document.removeEventListener("keydown", key, true);
+        if (prev && prev.focus) prev.focus();
+        resolve(v);
+      };
+      wrap.addEventListener("click", (e) => { if (e.target === wrap) done(false); });
+      wrap.querySelector("[data-no]").onclick = () => done(false);
+      wrap.querySelector("[data-yes]").onclick = () => done(true);
+      document.addEventListener("keydown", key, true);
+      document.body.appendChild(wrap);
+      wrap.querySelector("[data-no]").focus();
+    });
+  }
+
   // ---- Rotation (mirror of logic.py): B on 12/9/2026 and 12/10/2026, then C, C, A, A ----
   const ANCHOR = Date.UTC(2026, 11, 9) / 864e5;
   const CYCLE = ["B", "B", "C", "C", "A", "A"];
@@ -193,6 +226,7 @@
   }
 
   function svStep(S, i) {
+    if (S.svDeclined) return declinedStep(S);
     const cur = S.sv[i];
     const others = S.sv.filter((_, j) => j !== i).flat();
     let status = "";
@@ -213,6 +247,7 @@
       ${progress(i)}
       <div class="step-head"><span class="step-tag">Step ${i + 1} of ${STEPS}</span>
         <h2>Seniority vacation · ${ORD[i]} choice</h2></div>
+      ${declineBox(S)}
       <p>Choose <b>2 or 4 consecutive ${S.m.battalion}-Battalion shifts</b> ${periodText(S.period)}. Because shifts are 48 hours on and 96 off,
         SV must <b>start on day 1 of a tour</b>: 2 shifts are days 1 and 2, and
         4 shifts are days 1, 2, 7 and 8 — for example ${ex.map(fmt).join(", ")}.</p>
@@ -266,6 +301,8 @@
   function fail(S, text) { S.msg = { kind: "error", text }; render(S); }
 
   function bindSv(S, i, root) {
+    bindDecline(S, root);
+    if (S.svDeclined) { $("#next", root).onclick = () => goStep(S, 3); return; }
     const go = () => addSv(S, i, $("#date", root).value);
     $("#add", root).onclick = go;
     $("#date", root).addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
@@ -343,15 +380,46 @@
     const c = $("#cancel", root); if (c) c.onclick = () => { S.pending = null; render(S); };
     $$("[data-rm]", root).forEach((b) => b.onclick = () => { S.pto = S.pto.filter((p) => p.date !== b.dataset.rm); render(S); });
     bindCalendar(S, root, (iso) => checkPto(S, iso));
-    $("#back", root).onclick = () => goStep(S, 2);
+    $("#back", root).onclick = () => goStep(S, S.svDeclined ? 0 : 2);
     $("#next", root).onclick = () => goStep(S, 4);
   }
 
+  // ---- Declining seniority vacation ----
+  const declineBox = (S) => `<label class="decline"><input type="checkbox" id="decline-sv" ${S.svDeclined ? "checked" : ""}>
+      <span><b>Decline SV</b> — I do not want seniority vacation ${periodText(S.period)}.</span></label>`;
+  function declinedStep(S) {
+    return `<section class="card" id="step">${progress(0)}
+      <div class="step-head"><span class="step-tag">Step 1 of ${STEPS}</span><h2>Seniority vacation</h2></div>
+      ${declineBox(S)}
+      <div class="alert alert-ok">You have declined seniority vacation. Uncheck the box above if you change your mind.</div>
+      <div class="actions"><span></span><button type="button" class="btn btn-red btn-lg" id="next">Continue to single PTO ›</button></div>
+    </section>`;
+  }
+  function bindDecline(S, root) {
+    const box = $("#decline-sv", root);
+    box.onchange = async () => {
+      if (!box.checked) { S.svDeclined = false; goStep(S, 0); return; }
+      const hadDates = S.sv.some((c) => c.length);
+      const yes = await confirmModal({
+        title: "Decline seniority vacation?",
+        body: `<p>Are you sure you want to decline seniority vacation ${esc(periodText(S.period))}?</p>
+          <p>You will not be considered for SV in this selection${hadDates ? ", and the SV dates you entered will be cleared" : ""}.
+          You can still request single PTO days, and you can change your mind until selections close.</p>`,
+        ok: "Yes, decline SV", cancel: "No, keep SV",
+      });
+      if (!yes) { box.checked = false; return; }
+      S.svDeclined = true; S.sv = [[], [], []]; S.returnToReview = false;
+      goStep(S, 3);
+    };
+  }
+
   function summaryHtml(S, editable) {
-    const edit = (n) => editable ? `<button type="button" class="btn-link" data-edit="${n}">Edit</button>` : "";
-    return `<h3>Seniority vacation</h3><ul class="list">
-      ${S.sv.map((c, i) => `<li><span><span class="rank">${ORD[i]}</span>${c.map(fmt).join(" · ")} <span class="muted">(${c.length} shifts)</span></span>${edit(i)}</li>`).join("")}
-      </ul>
+    const edit = (n) => (editable ? `<button type="button" class="btn-link" data-edit="${n}">Edit</button>` : "");
+    const sv = S.svDeclined
+      ? `<h3>Seniority vacation ${edit(0)}</h3><p><span class="pill pill-err">Declined</span> You chose not to take seniority vacation.</p>`
+      : `<h3>Seniority vacation</h3><ul class="list">
+      ${S.sv.map((c, i) => `<li><span><span class="rank">${ORD[i]}</span>${c.map(fmt).join(" · ")} <span class="muted">(${c.length} shifts)</span></span>${edit(i)}</li>`).join("")}</ul>`;
+    return `${sv}
       <h3>Single PTO days ${edit(3)}</h3>
       ${S.pto.length ? `<ul class="list">${S.pto.map((p) => `<li><span>${fmt(p.date)}</span><span class="pill pill-code">${p.code}</span></li>`).join("")}</ul>` : `<p class="muted">None.</p>`}`;
   }
@@ -376,7 +444,7 @@
       e.target.disabled = true;
       const { status, body } = await getJSON("/api/submit", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ badge: S.m.badge, sv: S.sv, pto: S.pto }),
+        body: JSON.stringify({ badge: S.m.badge, sv: S.svDeclined ? [] : S.sv, pto: S.pto, sv_declined: !!S.svDeclined }),
       });
       if (status === 200 && body.ok) { S.errors = null; S.submittedAt = body.submitted_at; goStep(S, 5); }
       else { S.errors = body.errors || ["Something went wrong. Please try again."]; render(S); }
@@ -435,6 +503,7 @@
     const S = { m: body.member, period: body.period, locked: body.locked, sv: [[], [], []], pto: [], step: 0, calMonth: monthKey(body.period.start) };
     if (body.submission) {
       S.sv = body.submission.sv; S.pto = body.submission.pto; S.submittedAt = body.submission.submitted_at;
+      S.svDeclined = !!body.submission.sv_declined; if (S.svDeclined) S.sv = [[], [], []];
       S.step = 4;
       S.banner = `You already submitted on ${new Date(S.submittedAt).toLocaleDateString()}. Your selections are loaded below — change anything with Edit, then submit again. Nothing changes until you click Submit.`;
     }
@@ -452,6 +521,7 @@
     const pto = body.awards.filter((a) => a.source === "PTO");
     let svHtml;
     if (!body.submitted) svHtml = `<p>No selections were submitted for this badge.</p>`;
+    else if (body.sv_declined) svHtml = `<p><span class="pill pill-err">Declined</span> You declined seniority vacation.</p>`;
     else if (sv.length) svHtml = `<div class="alert alert-ok">Awarded your ${ORD[sv[0].choice - 1]} choice.</div>
         <ul class="list">${sv.map((a) => `<li><span>${fmt(a.date)}</span><span class="pill pill-code">SV</span></li>`).join("")}</ul>`;
     else svHtml = `<div class="alert alert-error">None of your three choices could be awarded. Your request has been referred to the Chief for review.</div>`;

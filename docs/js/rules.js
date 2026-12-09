@@ -67,9 +67,11 @@
     return null;
   }
 
-  function checkSubmission(member, sv, pto, period) {
+  /* A member either makes three SV choices or declines SV (and then makes none). */
+  function checkSubmission(member, sv, pto, period, svDeclined = false) {
     const errors = [];
-    if (!Array.isArray(sv) || sv.length !== 3) errors.push("Three seniority vacation choices are required.");
+    if (svDeclined) { if (sv && sv.length) errors.push("Seniority vacation was declined, so no SV choices can be entered."); }
+    else if (!Array.isArray(sv) || sv.length !== 3) errors.push("Three seniority vacation choices are required.");
     const keys = [];
     (sv || []).forEach((block, i) => {
       const e = checkSvBlock(block, member.battalion, period);
@@ -118,7 +120,8 @@
     const withSubs = Object.keys(subs).filter((b) => members[b]).map((b) => members[b]);
 
     // 1. Seniority vacation by hire date: 1st choice, else 2nd, else 3rd, else chief review.
-    for (const m of [...withSubs].sort(bySeniority)) {
+    //    Members who declined SV take no part in this round.
+    for (const m of withSubs.filter((x) => !subs[x.badge].svDeclined).sort(bySeniority)) {
       const notes = [];
       let done = false;
       subs[m.badge].sv.forEach((block, i) => {
@@ -238,7 +241,8 @@
     return ws;
   }
 
-  function buildCalendar(ExcelJS, members, res, period, submitted) {
+  /* declined: {badge: ISO time the member submitted, declining SV} */
+  function buildCalendar(ExcelJS, members, res, period, submitted, declined = {}) {
     const wb = new ExcelJS.Workbook();
     const byDay = {};
     res.awards.forEach((a) => (byDay[a.date] = byDay[a.date] || []).push(a));
@@ -275,6 +279,10 @@
       .sort((p, q) => cmpKeys([p[0], p[1], p[8]], [q[0], q[1], q[8]])).map((r) => r.slice(0, 8));
     sheet(wb, "Awards by Member", ["Last", "First", "Badge", "Battalion", "Rank", "Date", "Code", "Basis"],
       awardRows, [16, 14, 8, 13, 14, 16, 7, 14], { 6: "ddd mm/dd/yyyy" });
+    sheet(wb, "SV Declined", ["Last", "First", "Badge", "Battalion", "Rank", "Hire Date", "Declined On"],
+      Object.keys(declined).filter((b) => members[b]).map((b) => members[b]).sort(bySeniority)
+        .map((m) => [...who(m.badge), xDate(m.hire_date), xDate(declined[m.badge].slice(0, 10))]),
+      [16, 14, 8, 13, 14, 12, 13], { 6: "mm/dd/yyyy", 7: "mm/dd/yyyy" });
     sheet(wb, "No Submission", ["Last", "First", "Badge", "Battalion", "Rank"],
       Object.values(members).filter((m) => !submitted.has(m.badge)).sort(bySeniority).map((m) => who(m.badge)),
       [16, 14, 8, 13, 14]);

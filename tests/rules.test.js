@@ -85,4 +85,15 @@ t("selection period", () => {
   const rr = R.rng(2);
   for (const m of R.sampleRoster()) { const x = R.randomSubmission(m, FY, rr); assert.deepStrictEqual(R.checkSubmission(m, x.sv, x.pto, FY), []); }
 });
+t("declining SV", () => {
+  const m = mk("0001", "B", "Captain", "2000-01-01");
+  assert.deepStrictEqual(R.checkSubmission(m, [], [], P27, true), []);
+  assert.match(R.checkSubmission(m, [], [], P27)[0], /Three/);
+  assert.match(R.checkSubmission(m, [["2027-01-02", "2027-01-03"]], [], P27, true)[0], /declined/);
+  // a declined member gets no SV, is not sent to chief review, and still gets PTO
+  const pd = "2027-01-08";
+  const r = R.assign({ "0001": m }, { "0001": { sv: [], svDeclined: true, pto: [{ date: pd, code: "V" }] } }, P27);
+  assert.deepStrictEqual(r.svReview, []);
+  assert.deepStrictEqual(r.awards.map((a) => [a.source, a.date]), [["PTO", pd]]);
+});
 console.log(`\n${n} passed`);

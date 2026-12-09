@@ -37,14 +37,15 @@
       if (!m) return null;
       return { member: m, period: periodOf(db.settings), locked: db.settings.locked, submission: db.submissions[badge] || null };
     },
-    async submit(badge, sv, pto) {
+    async submit(badge, sv, pto, svDeclined = false) {
       const db = load(), m = db.members[badge];
       if (!m) return { ok: false, errors: ["Unknown badge number."] };
       if (db.settings.locked) return { ok: false, errors: ["Selections are closed."] };
-      const errors = R.checkSubmission(m, sv, pto, periodOf(db.settings));
+      const errors = R.checkSubmission(m, sv, pto, periodOf(db.settings), svDeclined);
       if (errors.length) return { ok: false, errors };
       const submittedAt = new Date().toISOString();
-      db.submissions[badge] = { sv: sv.map((b) => [...b].sort()), pto: [...pto].sort((a, b) => a.date.localeCompare(b.date)), submittedAt };
+      db.submissions[badge] = { sv: svDeclined ? [] : sv.map((b) => [...b].sort()), svDeclined: !!svDeclined,
+        pto: [...pto].sort((a, b) => a.date.localeCompare(b.date)), submittedAt };
       save(db);
       return { ok: true, submittedAt };
     },
@@ -56,6 +57,7 @@
       const review = r.svReview.find((x) => x.badge === badge);
       return {
         published: true, member: m, submitted: !!db.submissions[badge],
+        svDeclined: !!(db.submissions[badge] && db.submissions[badge].svDeclined),
         awards: r.awards.filter((a) => a.badge === badge).sort((a, b) => a.date.localeCompare(b.date)),
         denied: r.ptoDenied.filter((a) => a.badge === badge),
         svReview: review ? review.reason : null,
