@@ -36,16 +36,18 @@
     async loadMember(badge) {
       const db = load(), m = db.members[badge];
       if (!m) return null;
-      return { member: m, period: periodOf(db.settings), blocked: db.blocked, locked: db.settings.locked, submission: db.submissions[badge] || null };
+      const period = periodOf(db.settings);
+      return { member: m, period, nChoices: R.svChoicesRequired(m, period), blocked: db.blocked, locked: db.settings.locked, submission: db.submissions[badge] || null };
     },
-    async submit(badge, sv, pto, svDeclined = false) {
+    async submit(badge, sv, pto, svDeclined = false, svFewer = false) {
       const db = load(), m = db.members[badge];
       if (!m) return { ok: false, errors: ["Unknown badge number."] };
       if (db.settings.locked) return { ok: false, errors: ["Selections are closed."] };
-      const errors = R.checkSubmission(m, sv, pto, periodOf(db.settings), svDeclined, db.blocked);
+      svFewer = !!svFewer && !svDeclined;
+      const errors = R.checkSubmission(m, sv, pto, periodOf(db.settings), svDeclined, db.blocked, svFewer);
       if (errors.length) return { ok: false, errors };
       const submittedAt = new Date().toISOString();
-      db.submissions[badge] = { sv: svDeclined ? [] : sv.map((b) => [...b].sort()), svDeclined: !!svDeclined,
+      db.submissions[badge] = { sv: svDeclined ? [] : sv.map((b) => [...b].sort()), svDeclined: !!svDeclined, svFewer,
         pto: [...pto].sort((a, b) => a.date.localeCompare(b.date)), submittedAt };
       save(db);
       return { ok: true, submittedAt };

@@ -148,6 +148,7 @@
 
 <section class="card">
   <h2>Roster and submissions <span class="muted small">(in seniority order)</span></h2>
+  <p class="muted">Members with fewer than {{ junior_years }} years of service on {{ period_start_short }} rank {{ junior_choices }} SV choices; everyone else ranks {{ senior_choices }}. Anyone may stop early and decline their remaining options.</p>
   {% if orphans %}<div class="alert alert-error">{{ orphans|length }} submission(s) belong to badges no longer on the roster and will be ignored: {{ orphans|join(', ') }}</div>{% endif %}
   {% if members %}
   <div class="table-wrap">
@@ -165,7 +166,7 @@
         <td>{{ m.hire_date[5:7] }}/{{ m.hire_date[8:10] }}/{{ m.hire_date[:4] }}</td>
         <td>{{ m.rank_date[5:7] }}/{{ m.rank_date[8:10] }}/{{ m.rank_date[:4] }}</td>
         <td>{% if m.submitted_at %}<span class="pill pill-ok">{{ m.submitted_at[:10] }}</span>{% else %}<span class="pill">—</span>{% endif %}</td>
-        <td>{% if m.sv_declined %}<span class="pill pill-err">Declined</span>{% elif m.submitted_at %}3 choices{% endif %}</td>
+        <td>{% if m.sv_declined %}<span class="pill pill-err">Declined</span>{% elif m.submitted_at %}{{ m.sv_count }} of {{ m.n_choices }}{% else %}<span class="muted">{{ m.n_choices }} to rank</span>{% endif %}</td>
         <td>{{ m.pto_count if m.submitted_at else '' }}</td>
       </tr>
     {% endfor %}

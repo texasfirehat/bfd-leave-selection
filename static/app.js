@@ -4,7 +4,7 @@
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const ORD = ["1st", "2nd", "3rd"];
+  const ORD = ["1st", "2nd", "3rd", "4th", "5th", "6th"];
 
   // ---- Branded "are you sure?" dialog. Resolves true (OK) or false (Cancel / Esc / click outside). ----
   function confirmModal({ title, body, ok, cancel = "Cancel" }) {
@@ -224,12 +224,14 @@
   // ======================================================================
   // Selection page
   // ======================================================================
-  const STEPS = 5; // SV1, SV2, SV3, PTO, Review
-
-  function progress(step) {
-    return `<div class="progress">${Array.from({ length: STEPS }, (_, i) =>
-      `<span class="${i < step ? "done" : i === step ? "now" : ""}"></span>`).join("")}</div>`;
-  }
+  // Steps: SV choices 0..N-1, single PTO = N, review = N+1, done = N+2 (N is 3 or 5 for this member).
+  const nCh = (S) => S.nChoices;
+  const PTO_STEP = (S) => S.nChoices, REVIEW_STEP = (S) => S.nChoices + 1, DONE_STEP = (S) => S.nChoices + 2;
+  const totalSteps = (S) => S.nChoices + 2;
+  const emptyChoices = (n) => Array.from({ length: n }, () => []);
+  const progress = (S, step) => `<div class="progress">${Array.from({ length: totalSteps(S) }, (_, i) =>
+    `<span class="${i < step ? "done" : i === step ? "now" : ""}"></span>`).join("")}</div>`;
+  const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
   function msgHtml(S) {
     const m = S.msg; S.msg = null;
     return m ? `<div class="msg ${m.kind}" role="${m.kind === "error" ? "alert" : "status"}">${esc(m.text)}</div>` : `<div class="msg"></div>`;
@@ -243,6 +245,7 @@
 
   function svStep(S, i) {
     if (S.svDeclined) return declinedStep(S);
+    if (S.svFewer && i >= S.sv.length) return fewerStep(S, i);
     const cur = S.sv[i];
     const others = S.sv.filter((_, j) => j !== i).flat();
     let status = "";
@@ -260,10 +263,11 @@
     }
     const ex = firstTourExample(S);
     return `<section class="card" id="step">
-      ${progress(i)}
-      <div class="step-head"><span class="step-tag">Step ${i + 1} of ${STEPS}</span>
+      ${progress(S, i)}
+      <div class="step-head"><span class="step-tag">Step ${i + 1} of ${totalSteps(S)}</span>
         <h2>Seniority vacation · ${ORD[i]} choice</h2></div>
-      ${declineBox(S)}
+      ${i === 0 ? declineBox(S) : fewerBox(S, i)}
+      ${i === 0 ? choicesIntro(S) : ""}
       <p>Choose <b>2 or 4 consecutive ${S.m.battalion}-Battalion shifts</b> ${periodText(S.period)}. Because shifts are 48 hours on and 96 off,
         SV must <b>start on day 1 of a tour</b>: 2 shifts are days 1 and 2, and
         4 shifts are days 1, 2, 7 and 8 — for example ${ex.map(fmt).join(", ")}.</p>
@@ -319,8 +323,12 @@
   function fail(S, text) { S.msg = { kind: "error", text }; render(S); }
 
   function bindSv(S, i, root) {
-    bindDecline(S, root);
-    if (S.svDeclined) { $("#next", root).onclick = () => goStep(S, 3); return; }
+    if (i === 0) bindDecline(S, root); else bindFewer(S, i, root);
+    if (S.svDeclined || (S.svFewer && i >= S.sv.length)) {
+      $("#next", root).onclick = () => goStep(S, PTO_STEP(S));
+      const back = $("#back", root); if (back) back.onclick = () => goStep(S, i - 1);
+      return;
+    }
     const go = () => addSv(S, i, $("#date", root).value);
     $("#add", root).onclick = go;
     $("#date", root).addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
@@ -343,7 +351,7 @@
       const key = cur.join();
       const dup = S.sv.findIndex((c, j) => j !== i && c.join() === key);
       if (dup >= 0) return fail(S, `This is the same as your ${ORD[dup]} choice. Each choice must be different.`);
-      goStep(S, S.returnToReview ? 4 : i + 1);
+      goStep(S, S.returnToReview ? REVIEW_STEP(S) : S.svFewer && i + 1 >= S.sv.length ? PTO_STEP(S) : i + 1);
     };
   }
 
@@ -351,8 +359,8 @@
     const svDays = S.sv.flat();
     const pending = S.pending;
     return `<section class="card" id="step">
-      ${progress(3)}
-      <div class="step-head"><span class="step-tag">Step 4 of ${STEPS}</span><h2>Single PTO days</h2></div>
+      ${progress(S, PTO_STEP(S))}
+      <div class="step-head"><span class="step-tag">Step ${PTO_STEP(S) + 1} of ${totalSteps(S)}</span><h2>Single PTO days</h2></div>
       <p>Add any single ${S.m.battalion}-Battalion shifts you want off ${periodText(S.period)}. Enter a date; once it is accepted, choose
         <b>V</b> or <b>H</b>. Single PTO is awarded after all seniority vacation, in rank order. This step is optional.</p>
       <div class="row">
@@ -401,16 +409,57 @@
     const c = $("#cancel", root); if (c) c.onclick = () => { S.pending = null; render(S); };
     $$("[data-rm]", root).forEach((b) => b.onclick = () => { S.pto = S.pto.filter((p) => p.date !== b.dataset.rm); render(S); });
     bindCalendar(S, root, (iso) => checkPto(S, iso));
-    $("#back", root).onclick = () => goStep(S, S.svDeclined ? 0 : 2);
-    $("#next", root).onclick = () => goStep(S, 4);
+    $("#back", root).onclick = () => goStep(S, S.svDeclined ? 0 : S.svFewer ? S.sv.length : nCh(S) - 1);
+    $("#next", root).onclick = () => goStep(S, REVIEW_STEP(S));
+  }
+
+  // ---- Ranking fewer SV choices (declining the remaining options) ----
+  const choicesIntro = (S) => `<p class="choices-intro">You rank <b>${nCh(S)} seniority vacation choices</b>${S.junior
+    ? ` because you have fewer than ${S.juniorYears} years of service on ${fmtShort(S.period.start)}` : ""}.
+    If you want fewer, you can decline the rest on any later choice.</p>`;
+  const fewerBox = (S, i) => `<label class="decline"><input type="checkbox" id="fewer-sv" ${S.svFewer && i >= S.sv.length ? "checked" : ""}>
+      <span><b>No more SV choices</b> — decline my remaining ${plural(nCh(S) - i, "option")}
+      (${ORD[i]}${nCh(S) - i > 1 ? `–${ORD[nCh(S) - 1]}` : ""} choice).</span></label>`;
+  function fewerStep(S, i) {
+    return `<section class="card" id="step">${progress(S, i)}
+      <div class="step-head"><span class="step-tag">Step ${i + 1} of ${totalSteps(S)}</span><h2>Seniority vacation · ${ORD[i]} choice</h2></div>
+      ${fewerBox(S, i)}
+      <div class="alert alert-ok">You ranked ${plural(i, "SV choice")} and declined your remaining ${plural(nCh(S) - i, "option")}.
+        Uncheck the box above to add more choices.</div>
+      <div class="actions"><button type="button" class="btn" id="back">‹ Back</button>
+        <button type="button" class="btn btn-red btn-lg" id="next">Continue to single PTO ›</button></div>
+    </section>`;
+  }
+  function bindFewer(S, i, root) {
+    const box = $("#fewer-sv", root);
+    box.onchange = async () => {
+      if (!box.checked) {
+        S.svFewer = false; S.returnToReview = false;  // walk through the choices they are adding back
+        while (S.sv.length < nCh(S)) S.sv.push([]);
+        goStep(S, i); return;
+      }
+      const left = nCh(S) - i, lost = S.sv.slice(i).some((c) => c.length);
+      const yes = await confirmModal({
+        title: "Decline your remaining SV options?",
+        body: `<p>Are you sure you want to stop at <b>${plural(i, "SV choice")}</b> and decline your remaining
+          <b>${plural(left, "option")}</b> (your ${ORD[i]}${left > 1 ? `${left === 2 ? " and" : " through"} ${ORD[nCh(S) - 1]}` : ""} choice${left > 1 ? "s" : ""})?</p>
+          <p>You will only be considered for the ${i === 1 ? "choice" : `${i} choices`} you made. If ${i === 1 ? "it" : "none of them"} can be awarded,
+          your request goes to the Chief for review${lost ? ", and the dates you entered for later choices will be cleared" : ""}.
+          You can change your mind until selections close.</p>`,
+        ok: `Yes, decline ${left === 1 ? "it" : `all ${left}`}`, cancel: "No, keep choosing",
+      });
+      if (!yes) { box.checked = false; return; }
+      S.sv = S.sv.slice(0, i); S.svFewer = true; S.returnToReview = false;
+      goStep(S, PTO_STEP(S));
+    };
   }
 
   // ---- Declining seniority vacation ----
   const declineBox = (S) => `<label class="decline"><input type="checkbox" id="decline-sv" ${S.svDeclined ? "checked" : ""}>
       <span><b>Decline SV</b> — I do not want seniority vacation ${periodText(S.period)}.</span></label>`;
   function declinedStep(S) {
-    return `<section class="card" id="step">${progress(0)}
-      <div class="step-head"><span class="step-tag">Step 1 of ${STEPS}</span><h2>Seniority vacation</h2></div>
+    return `<section class="card" id="step">${progress(S, 0)}
+      <div class="step-head"><span class="step-tag">Step 1 of ${totalSteps(S)}</span><h2>Seniority vacation</h2></div>
       ${declineBox(S)}
       <div class="alert alert-ok">You have declined seniority vacation. Uncheck the box above if you change your mind.</div>
       <div class="actions"><span></span><button type="button" class="btn btn-red btn-lg" id="next">Continue to single PTO ›</button></div>
@@ -419,7 +468,7 @@
   function bindDecline(S, root) {
     const box = $("#decline-sv", root);
     box.onchange = async () => {
-      if (!box.checked) { S.svDeclined = false; goStep(S, 0); return; }
+      if (!box.checked) { S.svDeclined = false; S.sv = emptyChoices(nCh(S)); goStep(S, 0); return; }
       const hadDates = S.sv.some((c) => c.length);
       const yes = await confirmModal({
         title: "Decline seniority vacation?",
@@ -429,8 +478,8 @@
         ok: "Yes, decline SV", cancel: "No, keep SV",
       });
       if (!yes) { box.checked = false; return; }
-      S.svDeclined = true; S.sv = [[], [], []]; S.returnToReview = false;
-      goStep(S, 3);
+      S.svDeclined = true; S.svFewer = false; S.sv = emptyChoices(nCh(S)); S.returnToReview = false;
+      goStep(S, PTO_STEP(S));
     };
   }
 
@@ -439,16 +488,18 @@
     const sv = S.svDeclined
       ? `<h3>Seniority vacation ${edit(0)}</h3><p><span class="pill pill-err">Declined</span> You chose not to take seniority vacation.</p>`
       : `<h3>Seniority vacation</h3><ul class="list">
-      ${S.sv.map((c, i) => `<li><span><span class="rank">${ORD[i]}</span>${c.map(fmt).join(" · ")} <span class="muted">(${c.length} shifts)</span></span>${edit(i)}</li>`).join("")}</ul>`;
+      ${S.sv.map((c, i) => `<li><span><span class="rank">${ORD[i]}</span>${c.map(fmt).join(" · ")} <span class="muted">(${c.length} shifts)</span></span>${edit(i)}</li>`).join("")}
+      ${S.svFewer ? `<li><span><span class="pill pill-err">Declined</span> My remaining ${plural(nCh(S) - S.sv.length, "SV option")}
+        (${ORD[S.sv.length]}${nCh(S) - S.sv.length > 1 ? `–${ORD[nCh(S) - 1]}` : ""} choice)</span>${edit(S.sv.length)}</li>` : ""}</ul>`;
     return `${sv}
-      <h3>Single PTO days ${edit(3)}</h3>
+      <h3>Single PTO days ${edit(PTO_STEP(S))}</h3>
       ${S.pto.length ? `<ul class="list">${S.pto.map((p) => `<li><span>${fmt(p.date)}</span><span class="pill pill-code">${p.code}</span></li>`).join("")}</ul>` : `<p class="muted">None.</p>`}`;
   }
 
   function reviewStep(S) {
     return `<section class="card" id="step">
-      ${progress(4)}
-      <div class="step-head"><span class="step-tag">Step 5 of ${STEPS}</span><h2>Review and submit</h2></div>
+      ${progress(S, REVIEW_STEP(S))}
+      <div class="step-head"><span class="step-tag">Step ${REVIEW_STEP(S) + 1} of ${totalSteps(S)}</span><h2>Review and submit</h2></div>
       ${S.banner ? `<div class="alert alert-ok">${esc(S.banner)}</div>` : ""}
       ${summaryHtml(S, true)}
       ${S.errors ? `<ul class="errors">${S.errors.map((e) => `<li>${esc(e)}</li>`).join("")}</ul>` : ""}
@@ -459,15 +510,15 @@
     </section>`;
   }
   function bindReview(S, root) {
-    $$("[data-edit]", root).forEach((b) => b.onclick = () => { S.returnToReview = Number(b.dataset.edit) < 3; goStep(S, Number(b.dataset.edit)); });
-    $("#back", root).onclick = () => goStep(S, 3);
+    $$("[data-edit]", root).forEach((b) => b.onclick = () => { S.returnToReview = Number(b.dataset.edit) < nCh(S); goStep(S, Number(b.dataset.edit)); });
+    $("#back", root).onclick = () => goStep(S, PTO_STEP(S));
     $("#submit", root).onclick = async (e) => {
       e.target.disabled = true;
       const { status, body } = await getJSON("/api/submit", {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ badge: S.m.badge, sv: S.svDeclined ? [] : S.sv, pto: S.pto, sv_declined: !!S.svDeclined }),
+        body: JSON.stringify({ badge: S.m.badge, sv: S.svDeclined ? [] : S.sv, pto: S.pto, sv_declined: !!S.svDeclined, sv_fewer: !!S.svFewer }),
       });
-      if (status === 200 && body.ok) { S.errors = null; S.submittedAt = body.submitted_at; goStep(S, 5); }
+      if (status === 200 && body.ok) { S.errors = null; S.submittedAt = body.submitted_at; goStep(S, DONE_STEP(S)); }
       else { S.errors = body.errors || ["Something went wrong. Please try again."]; render(S); }
     };
   }
@@ -490,10 +541,10 @@
   }
 
   function goStep(S, n) {
-    if (n <= 2) S.calMonth = calMonthFor(S, S.sv[n]);
-    if (n === 3) S.calMonth = calMonthFor(S, S.pto.map((p) => p.date));
-    if (n === 4) S.returnToReview = false;
-    S.step = n; S.pending = null; S.msg = null; if (n !== 4) S.errors = null;
+    if (n < nCh(S)) S.calMonth = calMonthFor(S, S.sv[n] || []);
+    if (n === PTO_STEP(S)) S.calMonth = calMonthFor(S, S.pto.map((p) => p.date));
+    if (n === REVIEW_STEP(S)) S.returnToReview = false;
+    S.step = n; S.pending = null; S.msg = null; if (n !== REVIEW_STEP(S)) S.errors = null;
     render(S);
     $("#step")?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
@@ -505,29 +556,44 @@
     const flow = $("#flow");
     const parts = [profileCard(S.m)];
     if (S.locked) parts.push(lockedView(S));
-    else if (S.step <= 2) parts.push(svStep(S, S.step));
-    else if (S.step === 3) parts.push(ptoStep(S));
-    else if (S.step === 4) parts.push(reviewStep(S));
+    else if (S.step < nCh(S)) parts.push(svStep(S, S.step));
+    else if (S.step === PTO_STEP(S)) parts.push(ptoStep(S));
+    else if (S.step === REVIEW_STEP(S)) parts.push(reviewStep(S));
     else parts.push(doneStep(S));
     flow.innerHTML = parts.join("");
     const root = $("#step");
     if (!root) return;
-    if (S.step <= 2) bindSv(S, S.step, root);
-    else if (S.step === 3) bindPto(S, root);
-    else if (S.step === 4) bindReview(S, root);
-    else $("#again", root).onclick = () => { S.banner = null; goStep(S, 4); };
+    if (S.step < nCh(S)) bindSv(S, S.step, root);
+    else if (S.step === PTO_STEP(S)) bindPto(S, root);
+    else if (S.step === REVIEW_STEP(S)) bindReview(S, root);
+    else $("#again", root).onclick = () => { S.banner = null; goStep(S, REVIEW_STEP(S)); };
   }
 
+  /* Put a saved submission back into the flow. If the number of choices this member ranks has changed
+     since (for example the admin moved the start of the period), ask for the missing ones. */
+  function loadSubmission(S, sv, pto, submittedAt, declined, fewer) {
+    const N = nCh(S);
+    Object.assign(S, { pto: pto || [], submittedAt, svDeclined: !!declined, svFewer: !declined && !!fewer && sv.length < N });
+    S.sv = declined ? emptyChoices(N) : sv.slice(0, N).map((c) => [...c]);
+    if (!S.svDeclined && !S.svFewer) while (S.sv.length < N) S.sv.push([]);
+    const gap = S.sv.findIndex((c) => !c.length);
+    if (!S.svDeclined && gap >= 0) {
+      S.step = gap;
+      S.msg = { kind: "error", text: `You now rank ${N} SV choices${S.junior ? ` (fewer than ${S.juniorYears} years of service)` : ""}. ` +
+        `Add your ${ORD[gap]} choice, or check "No more SV choices", then submit again. Your earlier submission stands until you do.` };
+      return;
+    }
+    S.step = REVIEW_STEP(S);
+    S.banner = `You already submitted on ${new Date(submittedAt).toLocaleDateString()}. Your selections are loaded below — change anything with Edit, then submit again. Nothing changes until you click Submit.`;
+  }
   async function startSelection(badge) {
     const { status, body } = await getJSON(`/api/member/${badge}`);
     if (status !== 200) { $("#flow").innerHTML = `<div class="alert alert-error">Could not load badge ${esc(badge)}.</div>`; return; }
-    const S = { m: body.member, period: body.period, blocked: body.blocked || {}, locked: body.locked, sv: [[], [], []], pto: [], step: 0, calMonth: monthKey(body.period.start) };
-    if (body.submission) {
-      S.sv = body.submission.sv; S.pto = body.submission.pto; S.submittedAt = body.submission.submitted_at;
-      S.svDeclined = !!body.submission.sv_declined; if (S.svDeclined) S.sv = [[], [], []];
-      S.step = 4;
-      S.banner = `You already submitted on ${new Date(S.submittedAt).toLocaleDateString()}. Your selections are loaded below — change anything with Edit, then submit again. Nothing changes until you click Submit.`;
-    }
+    const N = body.n_choices;
+    const S = { m: body.member, period: body.period, blocked: body.blocked || {}, locked: body.locked, nChoices: N,
+      junior: !!body.junior, juniorYears: body.junior_years, sv: emptyChoices(N), pto: [], step: 0, calMonth: monthKey(body.period.start) };
+    const sub = body.submission;
+    if (sub) loadSubmission(S, sub.sv, sub.pto, sub.submitted_at, sub.sv_declined, sub.sv_fewer);
     render(S);
   }
 
@@ -545,7 +611,7 @@
     else if (body.sv_declined) svHtml = `<p><span class="pill pill-err">Declined</span> You declined seniority vacation.</p>`;
     else if (sv.length) svHtml = `<div class="alert alert-ok">Awarded your ${ORD[sv[0].choice - 1]} choice.</div>
         <ul class="list">${sv.map((a) => `<li><span>${fmt(a.date)}</span><span class="pill pill-code">SV</span></li>`).join("")}</ul>`;
-    else svHtml = `<div class="alert alert-error">None of your three choices could be awarded. Your request has been referred to the Chief for review.</div>`;
+    else svHtml = `<div class="alert alert-error">None of your SV choices could be awarded. Your request has been referred to the Chief for review.</div>`;
     flow.innerHTML = profileCard(body.member) + `
       <section class="card"><h2>Seniority vacation</h2>${svHtml}</section>
       <section class="card"><h2>Single PTO days</h2>

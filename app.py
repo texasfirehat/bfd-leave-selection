@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS members (
   rank TEXT, hire_date TEXT, rank_date TEXT);
 CREATE TABLE IF NOT EXISTS submissions (
   badge TEXT PRIMARY KEY, sv TEXT NOT NULL, pto TEXT NOT NULL, submitted_at TEXT,
-  sv_declined INTEGER NOT NULL DEFAULT 0);
+  sv_declined INTEGER NOT NULL DEFAULT 0, sv_fewer INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS awards (
   badge TEXT, date TEXT, code TEXT, source TEXT, choice INTEGER);
 CREATE TABLE IF NOT EXISTS sv_review (badge TEXT, reason TEXT, choices TEXT);
@@ -56,6 +56,8 @@ def init_db():
     cols = {r[1] for r in conn.execute("PRAGMA table_info(submissions)")}
     if "sv_declined" not in cols:  # database created before members could decline SV
         conn.execute("ALTER TABLE submissions ADD COLUMN sv_declined INTEGER NOT NULL DEFAULT 0")
+    if "sv_fewer" not in cols:  # database created before members could decline remaining SV options
+        conn.execute("ALTER TABLE submissions ADD COLUMN sv_fewer INTEGER NOT NULL DEFAULT 0")
     # Selection period defaults to the calendar year after the rotation anchor
     # (or to the year an older database stored, if any).
     old_year = conn.execute("SELECT value FROM settings WHERE key='year'").fetchone()
@@ -140,10 +142,14 @@ def api_member(badge):
     return jsonify(
         member=m,
         period={"start": setting("period_start"), "end": setting("period_end")},
+        n_choices=logic.sv_choices_required(m, period()),
+        junior=logic.sv_choices_required(m, period()) == logic.JUNIOR_CHOICES != logic.SENIOR_CHOICES,
+        junior_years=logic.JUNIOR_YEARS,
         locked=setting("locked") == "1",
         blocked=blocked(),
         submission=(dict(sv=json.loads(sub["sv"]), pto=json.loads(sub["pto"]),
-                         submitted_at=sub["submitted_at"], sv_declined=bool(sub["sv_declined"]))
+                         submitted_at=sub["submitted_at"], sv_declined=bool(sub["sv_declined"]),
+                         sv_fewer=bool(sub["sv_fewer"]))
                     if sub else None),
     )
 
@@ -160,17 +166,19 @@ def api_submit():
     sv = data.get("sv") or []
     pto = data.get("pto") or []
     declined = bool(data.get("sv_declined"))
+    fewer = bool(data.get("sv_fewer")) and not declined
     if not isinstance(sv, list) or not isinstance(pto, list):
         return jsonify(ok=False, errors=["Malformed submission."]), 400
-    errors = logic.check_submission(m, sv, pto, period(), declined, blocked())
+    errors = logic.check_submission(m, sv, pto, period(), declined, blocked(), fewer)
     if errors:
         return jsonify(ok=False, errors=errors), 400
     sv = [sorted(block) for block in sv]
     pto = sorted(({"date": p["date"][:10], "code": p["code"]} for p in pto),
                  key=lambda p: p["date"])
     now = dt.datetime.now().isoformat(timespec="seconds")
-    db().execute("INSERT OR REPLACE INTO submissions (badge, sv, pto, submitted_at, sv_declined) "
-                 "VALUES (?, ?, ?, ?, ?)", (badge, json.dumps(sv), json.dumps(pto), now, int(declined)))
+    db().execute("INSERT OR REPLACE INTO submissions (badge, sv, pto, submitted_at, sv_declined, sv_fewer) "
+                 "VALUES (?, ?, ?, ?, ?, ?)",
+                 (badge, json.dumps(sv), json.dumps(pto), now, int(declined), int(fewer)))
     db().commit()
     return jsonify(ok=True, submitted_at=now)
 
@@ -223,6 +231,8 @@ def admin():
         m["submitted_at"] = s["submitted_at"] if s else None
         m["pto_count"] = len(json.loads(s["pto"])) if s else 0
         m["sv_declined"] = bool(s and s["sv_declined"])
+        m["n_choices"] = logic.sv_choices_required(m, period())
+        m["sv_count"] = len(json.loads(s["sv"])) if s else 0
     declined = [m for m in members if m["sv_declined"]]
     orphans = [b for b in subs if b not in {m["badge"] for m in members}]
     counts = {
@@ -240,7 +250,9 @@ def admin():
         orphans=orphans, locked=setting("locked") == "1",
         published=setting("published") == "1", last_run=setting("last_run"),
         counts=counts, default_password=ADMIN_PASSWORD == "changeme",
-        group_names=logic.RANK_GROUP_NAMES, rank_group=logic.rank_group)
+        group_names=logic.RANK_GROUP_NAMES, rank_group=logic.rank_group,
+        junior_years=logic.JUNIOR_YEARS, junior_choices=logic.JUNIOR_CHOICES,
+        senior_choices=logic.SENIOR_CHOICES, period_start_short=logic.fmt_short(p[0]))
 
 
 @app.post("/admin/logout")

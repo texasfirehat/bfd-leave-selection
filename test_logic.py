@@ -169,6 +169,58 @@ class Decline(unittest.TestCase):
         self.assertEqual(ws["G2"].value.date(), D(2026, 12, 20))
 
 
+class ChoiceCount(unittest.TestCase):
+    def tours(self, n):
+        d, out = D(2027, 1, 1), []
+        while len(out) < n:
+            if L.battalion_on(d) == "B" and L.next_shift(d) == d + dt.timedelta(days=1):
+                out.append([d.isoformat(), (d + dt.timedelta(1)).isoformat()])
+            d += dt.timedelta(days=1)
+        return out
+
+    def test_ten_year_line(self):
+        # measured on the first day of the period (01/01/2027)
+        self.assertEqual(L.sv_choices_required(mk("1", "B", "FF", "2017-01-02"), P27), 5)
+        self.assertEqual(L.sv_choices_required(mk("1", "B", "FF", "2017-01-01"), P27), 3)
+        self.assertEqual(L.sv_choices_required(mk("1", "B", "FF", "2000-06-01"), P27), 3)
+        self.assertEqual(L.sv_choices_required(mk("1", "B", "FF", "2024-06-01"), P27), 5)
+        # Feb 29 hire reaches the anniversary on Mar 1 in a common year
+        self.assertEqual(L.years_of_service("2016-02-29", D(2026, 2, 28)), 9)
+        self.assertEqual(L.years_of_service("2016-02-29", D(2026, 3, 1)), 10)
+        fy = (D(2026, 10, 1), D(2027, 9, 30))
+        self.assertEqual(L.sv_choices_required(mk("1", "B", "FF", "2016-10-01"), fy), 3)
+        self.assertEqual(L.sv_choices_required(mk("1", "B", "FF", "2016-10-02"), fy), 5)
+
+    def test_submission_counts(self):
+        junior, senior = mk("1", "B", "FF", "2020-01-01"), mk("2", "B", "FF", "2001-01-01")
+        t = self.tours(5)
+        self.assertEqual(L.check_submission(junior, t, [], P27), [])
+        self.assertIn("Five", L.check_submission(junior, t[:3], [], P27)[0])
+        self.assertEqual(L.check_submission(senior, t[:3], [], P27), [])
+        self.assertIn("Three", L.check_submission(senior, t, [], P27)[0])
+        # ranking fewer and declining the rest
+        self.assertEqual(L.check_submission(junior, t[:1], [], P27, sv_fewer=True), [])
+        self.assertEqual(L.check_submission(senior, t[:2], [], P27, sv_fewer=True), [])
+        self.assertIn("between 1 and 2", L.check_submission(senior, t[:3], [], P27, sv_fewer=True)[0])
+        self.assertIn("between 1 and 4", L.check_submission(junior, [], [], P27, sv_fewer=True)[0])
+
+    def test_assign_uses_later_choices_and_review_sheet(self):
+        t = self.tours(6)
+        members = {f"{i:04d}": mk(f"{i:04d}", "B", "FF", f"199{i}-01-01") for i in range(4)}
+        members["0099"] = mk("0099", "B", "FF", "2022-01-01")
+        # one slot per day: the four senior members fill choices 1-4, so the junior member gets choice 5
+        sv = {b: [t[0], t[1], t[2], t[3]] for b in list(members)[:4]}
+        sv["0099"] = [t[0], t[1], t[2], t[3], t[4]]
+        res = L.assign(members, sv, {}, P27, cap=1)
+        self.assertEqual([a["choice"] for a in res.awards if a["badge"] == "0099"], [5, 5])
+        one = L.assign(members, {**sv, "0099": [t[0]]}, {}, P27, cap=1)
+        self.assertEqual(one.sv_review[0]["badge"], "0099")
+        wb = load_workbook(BytesIO(L.calendar_workbook(members, one, P27, set(members))))
+        ws = wb["Chief Review - SV"]
+        self.assertEqual([c.value for c in ws[1]][6:12],
+                         ["1st Choice", "2nd Choice", "3rd Choice", "4th Choice", "5th Choice", "Why not awarded"])
+
+
 class Blocked(unittest.TestCase):
     def setUp(self):
         d = D(2027, 2, 1)

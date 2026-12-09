@@ -108,4 +108,35 @@ t("blocked slots", () => {
   const r2 = R.assign({ "0001": members["0001"] }, { "0001": { sv: [], svDeclined: true, pto: [{ date: d, code: "V" }] } }, P27, full);
   assert.strictEqual(r2.ptoDenied[0].reason, "Day blocked by admin (Inspection)");
 });
+t("five choices under ten years, and ranking fewer", () => {
+  assert.strictEqual(R.svChoicesRequired(mk("1", "B", "FF", "2017-01-02"), P27), 5);
+  assert.strictEqual(R.svChoicesRequired(mk("1", "B", "FF", "2017-01-01"), P27), 3);
+  assert.strictEqual(R.svChoicesRequired(mk("1", "B", "FF", "2016-10-02"), FY), 5);
+  assert.strictEqual(R.svChoicesRequired(mk("1", "B", "FF", "2016-10-01"), FY), 3);
+  assert.strictEqual(R.yearsOfService("2016-02-29", "2026-02-28"), 9);
+  assert.strictEqual(R.yearsOfService("2016-02-29", "2026-03-01"), 10);
+  const tours = []; let d = firstDay1("B", "2027-01-01");
+  while (tours.length < 5) { tours.push([d, add(d, 1)]); d = add(d, 6); }
+  const junior = mk("1", "B", "FF", "2020-01-01"), senior = mk("2", "B", "FF", "2001-01-01");
+  assert.deepStrictEqual(R.checkSubmission(junior, tours, [], P27), []);
+  assert.match(R.checkSubmission(junior, tours.slice(0, 3), [], P27)[0], /^Five/);
+  assert.deepStrictEqual(R.checkSubmission(senior, tours.slice(0, 3), [], P27), []);
+  assert.match(R.checkSubmission(senior, tours, [], P27)[0], /^Three/);
+  assert.deepStrictEqual(R.checkSubmission(junior, tours.slice(0, 1), [], P27, false, {}, true), []);
+  assert.match(R.checkSubmission(senior, tours.slice(0, 3), [], P27, false, {}, true)[0], /between 1 and 2/);
+  assert.match(R.checkSubmission(junior, [], [], P27, false, {}, true)[0], /between 1 and 4/);
+  // the 5th choice is used when the first four are full
+  const members = { "0099": { ...junior, badge: "0099" } };  // one slot per day: four seniors fill choices 1-4
+  for (let i = 0; i < 4; i++) members[`000${i}`] = mk(`000${i}`, "B", "FF", `199${i}-01-01`);
+  const subs = Object.fromEntries(Object.keys(members).map((b) => [b, { sv: tours.slice(0, 4), pto: [] }]));
+  subs["0099"].sv = tours;
+  assert.deepStrictEqual(R.assign(members, subs, P27, {}, 1).awards.filter((a) => a.badge === "0099").map((a) => a.choice), [5, 5]);
+  // random demo selections are valid for both groups
+  const r = R.rng(7);
+  for (const m of [junior, senior]) {
+    const x = R.randomSubmission(m, P27, r);
+    assert.strictEqual(x.sv.length, R.svChoicesRequired(m, P27));
+    assert.deepStrictEqual(R.checkSubmission(m, x.sv, x.pto, P27), []);
+  }
+});
 console.log(`\n${n} passed`);

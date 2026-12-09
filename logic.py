@@ -23,6 +23,15 @@ CYCLE = ["B", "B", "C", "C", "A", "A"]
 MAX_PER_DAY = 5
 LEAVE_CODES = ("SV", "V", "H")
 
+# Members with fewer than JUNIOR_YEARS of service (as of the first day of the
+# selection period) rank JUNIOR_CHOICES SV options; everyone else SENIOR_CHOICES.
+JUNIOR_YEARS = 10
+JUNIOR_CHOICES = 5
+SENIOR_CHOICES = 3
+MAX_CHOICES = max(JUNIOR_CHOICES, SENIOR_CHOICES)
+ORDINALS = ["1st", "2nd", "3rd", "4th", "5th", "6th"]
+NUMBER_WORDS = ["Zero", "One", "Two", "Three", "Four", "Five", "Six"]
+
 
 def battalion_on(day: dt.date) -> str:
     return CYCLE[(day - ANCHOR).days % 6]
@@ -128,16 +137,39 @@ def blocked_msg(day: dt.date, blocked: dict | None) -> str | None:
     return f"{fmt(day)} is blocked: no leave is available that day" + (f" ({note})." if note else ".")
 
 
+def years_of_service(hire: dt.date | str, on: dt.date) -> int:
+    """Whole years from hire date to `on` (a Feb 29 hire's anniversary is Mar 1)."""
+    if isinstance(hire, str):
+        hire = parse_iso(hire)
+    years = on.year - hire.year
+    if (on.month, on.day) < (hire.month, hire.day):
+        years -= 1
+    return years
+
+
+def sv_choices_required(member: dict, period: Period) -> int:
+    """How many SV options a member ranks: 5 under ten years of service, else 3."""
+    junior = years_of_service(member["hire_date"], period[0]) < JUNIOR_YEARS
+    return JUNIOR_CHOICES if junior else SENIOR_CHOICES
+
+
 def check_submission(member: dict, sv: list[list[str]], pto: list[dict], period: Period,
-                     sv_declined: bool = False, blocked: dict | None = None) -> list[str]:
-    """A member either makes three SV choices or declines SV (and then makes none)."""
+                     sv_declined: bool = False, blocked: dict | None = None,
+                     sv_fewer: bool = False) -> list[str]:
+    """A member ranks their full number of SV choices, ranks fewer and declines
+    the rest (sv_fewer), or declines SV altogether (and then makes none)."""
     errors: list[str] = []
     batt = member["battalion"]
+    need = sv_choices_required(member, period)
     if sv_declined:
         if sv:
             errors.append("Seniority vacation was declined, so no SV choices can be entered.")
-    elif len(sv) != 3:
-        errors.append("Three seniority vacation choices are required.")
+    elif sv_fewer:
+        if not 1 <= len(sv) < need:
+            errors.append(f"Choose between 1 and {need - 1} SV options when declining the rest, "
+                          f"or make all {need}.")
+    elif len(sv) != need:
+        errors.append(f"{NUMBER_WORDS[need]} seniority vacation choices are required.")
     blocks = []
     for i, block in enumerate(sv, start=1):
         try:
@@ -317,7 +349,7 @@ def pto_key(m: dict):
 def assign(members: dict[str, dict], sv: dict[str, list[list[str]]],
            pto: dict[str, list[dict]], period: Period, cap: int = MAX_PER_DAY,
            blocked: dict | None = None) -> Result:
-    """members: badge -> member; sv: badge -> [choice1, choice2, choice3] (ISO dates);
+    """members: badge -> member; sv: badge -> [choice1, choice2, ...] (ISO dates, up to 5);
     pto: badge -> [{date, code}]; blocked: ISO date -> {slots, note}."""
     res = Result()
     taken: dict[dt.date, list[str]] = {}
@@ -475,12 +507,12 @@ def calendar_workbook(members: dict[str, dict], res: Result, period: Period,
     review_rows = []
     for x in res.sv_review:
         ch = [", ".join(fmt(parse_iso(d)) for d in sorted(c)) for c in x["choices"]]
-        ch += [""] * (3 - len(ch))
+        ch += [""] * (MAX_CHOICES - len(ch))
         review_rows.append(who(x["badge"]) + [parse_iso(members[x["badge"]]["hire_date"])] + ch + [x["reason"]])
     ws2 = _sheet(wb, "Chief Review - SV",
-                 ["Last", "First", "Badge", "Battalion", "Rank", "Hire Date",
-                  "1st Choice", "2nd Choice", "3rd Choice", "Why not awarded"],
-                 review_rows, [16, 14, 8, 13, 14, 12, 40, 40, 40, 60])
+                 ["Last", "First", "Badge", "Battalion", "Rank", "Hire Date"]
+                 + [f"{o} Choice" for o in ORDINALS[:MAX_CHOICES]] + ["Why not awarded"],
+                 review_rows, [16, 14, 8, 13, 14, 12] + [40] * MAX_CHOICES + [60])
     for row in ws2.iter_rows(min_row=2, min_col=6, max_col=6):
         row[0].number_format = "mm/dd/yyyy"
 

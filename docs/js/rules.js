@@ -10,6 +10,11 @@
   const ANCHOR = Date.UTC(2026, 11, 9) / 864e5;
   const CYCLE = ["B", "B", "C", "C", "A", "A"];
   const MAX_PER_DAY = 5;
+  // Fewer than JUNIOR_YEARS of service on the first day of the period: rank JUNIOR_CHOICES SV options; else SENIOR_CHOICES.
+  const JUNIOR_YEARS = 10, JUNIOR_CHOICES = 5, SENIOR_CHOICES = 3;
+  const MAX_CHOICES = Math.max(JUNIOR_CHOICES, SENIOR_CHOICES);
+  const ORD = ["1st", "2nd", "3rd", "4th", "5th", "6th"];
+  const NUMBER_WORDS = ["Zero", "One", "Two", "Three", "Four", "Five", "Six"];
   const DOW = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
   const mod = (a, b) => ((a % b) + b) % b;
@@ -75,11 +80,24 @@
     return `${fmt(iso)} is blocked: no leave is available that day${note ? ` (${note})` : ""}.`;
   }
 
-  /* A member either makes three SV choices or declines SV (and then makes none). */
-  function checkSubmission(member, sv, pto, period, svDeclined = false, blocked = {}) {
+  /* Whole years from hire to `on` (ISO dates; a Feb 29 hire's anniversary is Mar 1). */
+  function yearsOfService(hire, on) {
+    const y = Number(on.slice(0, 4)) - Number(hire.slice(0, 4));
+    return on.slice(5) < hire.slice(5) ? y - 1 : y;
+  }
+  /* How many SV options a member ranks: 5 under ten years of service, else 3. */
+  const svChoicesRequired = (member, period) =>
+    (yearsOfService(member.hire_date, period.start) < JUNIOR_YEARS ? JUNIOR_CHOICES : SENIOR_CHOICES);
+
+  /* A member ranks their full number of SV choices, ranks fewer and declines the rest (svFewer),
+     or declines SV altogether (and then makes none). */
+  function checkSubmission(member, sv, pto, period, svDeclined = false, blocked = {}, svFewer = false) {
     const errors = [];
+    const need = svChoicesRequired(member, period);
+    const n = Array.isArray(sv) ? sv.length : -1;
     if (svDeclined) { if (sv && sv.length) errors.push("Seniority vacation was declined, so no SV choices can be entered."); }
-    else if (!Array.isArray(sv) || sv.length !== 3) errors.push("Three seniority vacation choices are required.");
+    else if (svFewer) { if (!(n >= 1 && n < need)) errors.push(`Choose between 1 and ${need - 1} SV options when declining the rest, or make all ${need}.`); }
+    else if (n !== need) errors.push(`${NUMBER_WORDS[need]} seniority vacation choices are required.`);
     const keys = [];
     (sv || []).forEach((block, i) => {
       const e = checkSvBlock(block, member.battalion, period) || [...block].sort().map((d) => blockedMsg(d, blocked)).find(Boolean);
@@ -116,7 +134,7 @@
   const byPto = (a, b) => cmpKeys(ptoKey(a), ptoKey(b));
 
   // ---- Sort and assign ----
-  /* members: {badge: member}; subs: {badge: {sv: [[iso..] x3], pto: [{date, code}]}} */
+  /* members: {badge: member}; subs: {badge: {sv: [[iso..], ... up to 5], pto: [{date, code}]}} */
   function assign(members, subs, period, blocked = {}, cap = MAX_PER_DAY) {
     const res = { awards: [], svReview: [], ptoDenied: [] };
     const taken = {}, hasLeave = {};
@@ -128,7 +146,7 @@
     };
     const withSubs = Object.keys(subs).filter((b) => members[b]).map((b) => members[b]);
 
-    // 1. Seniority vacation by hire date: 1st choice, else 2nd, else 3rd, else chief review.
+    // 1. Seniority vacation by hire date: 1st choice, else 2nd, and so on, else chief review.
     //    Members who declined SV take no part in this round.
     for (const m of withSubs.filter((x) => !subs[x.badge].svDeclined).sort(bySeniority)) {
       const notes = [];
@@ -292,10 +310,10 @@
 
     const who = (b) => { const m = members[b]; return [m.last, m.first, b, `${m.battalion}-Battalion`, m.rank]; };
     sheet(wb, "Chief Review - SV",
-      ["Last", "First", "Badge", "Battalion", "Rank", "Hire Date", "1st Choice", "2nd Choice", "3rd Choice", "Why not awarded"],
+      ["Last", "First", "Badge", "Battalion", "Rank", "Hire Date", ...ORD.slice(0, MAX_CHOICES).map((o) => `${o} Choice`), "Why not awarded"],
       res.svReview.map((x) => [...who(x.badge), xDate(members[x.badge].hire_date),
-        ...[0, 1, 2].map((i) => (x.choices[i] ? [...x.choices[i]].sort().map(fmt).join(", ") : "")), x.reason]),
-      [16, 14, 8, 13, 14, 12, 40, 40, 40, 60], { 6: "mm/dd/yyyy" });
+        ...ORD.slice(0, MAX_CHOICES).map((_, i) => (x.choices[i] ? [...x.choices[i]].sort().map(fmt).join(", ") : "")), x.reason]),
+      [16, 14, 8, 13, 14, 12, ...Array(MAX_CHOICES).fill(40), 60], { 6: "mm/dd/yyyy" });
     sheet(wb, "PTO Denied", ["Last", "First", "Badge", "Battalion", "Rank", "Date", "Code", "Reason"],
       res.ptoDenied.map((x) => [...who(x.badge), xDate(x.date), x.code, x.reason]),
       [16, 14, 8, 13, 14, 16, 7, 50], { 6: "ddd mm/dd/yyyy" });
@@ -347,7 +365,8 @@
     const tours = [];
     for (let d = period.start; d <= period.end; d = addDays(d, 1)) if (battOn(d) === m.battalion && isDay1(d)) tours.push(d);
     if (tours.length < 14) return { sv: [], pto: [] };  // period too short for the random demo pattern
-    const picks = [0, 1, 2, 3, 4].sort(() => r() - 0.5).slice(0, 3);
+    const need = svChoicesRequired(m, period);
+    const picks = [0, 1, 2, 3, 4, 5, 6].sort(() => r() - 0.5).slice(0, need);
     const sv = picks.map((k) => {
       const d = tours[k], blk = [d, addDays(d, 1)];
       if (r() < 0.5) blk.push(addDays(d, 6), addDays(d, 7));
@@ -358,7 +377,8 @@
   }
 
   return {
-    ANCHOR, MAX_PER_DAY, RANK_GROUP_NAMES, mod, dayNum, isoOf, addDays, battOn, isDay1, shiftIdx, nextShift, prevShift,
+    ANCHOR, MAX_PER_DAY, JUNIOR_YEARS, JUNIOR_CHOICES, SENIOR_CHOICES, MAX_CHOICES, ORD, NUMBER_WORDS,
+    yearsOfService, svChoicesRequired, RANK_GROUP_NAMES, mod, dayNum, isoOf, addDays, battOn, isDay1, shiftIdx, nextShift, prevShift,
     fmt, fmtShort, periodLabel, openSlots, blockedMsg, checkDay, checkSvBlock, checkSubmission, rankGroup, bySeniority, byPto, assign,
     parseRoster, buildCalendar, rosterTemplate, sampleRoster, randomSubmission, rng,
   };
