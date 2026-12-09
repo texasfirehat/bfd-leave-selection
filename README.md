@@ -44,7 +44,7 @@ Follows the BFD Logo Reference Guide:
 ## Admin workflow (`/admin`)
 
 1. Upload the roster (.xlsx: Name, Battalion, Badge, Rank, Hire Date, Rank Date).
-2. Set the selection year; members submit and can change their selections while it's open.
+2. Set the selection period (first and last day leave can be taken, e.g. 01/01–12/31 or a fiscal year); members submit and can change their selections while it's open.
 3. **Sort and assign**: closes selections and awards leave (can be re-run).
 4. Download the calendar workbook and **Post results**; members check `/results`.
 

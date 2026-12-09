@@ -51,8 +51,12 @@ def _close(_):
 def init_db():
     conn = sqlite3.connect(DB_PATH)
     conn.executescript(SCHEMA)
-    defaults = {"year": str(logic.ANCHOR.year + 1), "locked": "0", "published": "0",
-                "last_run": "", "secret_key": secrets.token_hex(32)}
+    # Selection period defaults to the calendar year after the rotation anchor
+    # (or to the year an older database stored, if any).
+    old_year = conn.execute("SELECT value FROM settings WHERE key='year'").fetchone()
+    y = int(old_year[0]) if old_year else logic.ANCHOR.year + 1
+    defaults = {"period_start": f"{y}-01-01", "period_end": f"{y}-12-31", "locked": "0",
+                "published": "0", "last_run": "", "secret_key": secrets.token_hex(32)}
     for k, v in defaults.items():
         conn.execute("INSERT OR IGNORE INTO settings VALUES (?, ?)", (k, v))
     conn.commit()
@@ -70,6 +74,10 @@ def set_setting(key: str, value) -> None:
     db().execute("INSERT OR REPLACE INTO settings VALUES (?, ?)", (key, str(value)))
 
 
+def period() -> tuple:
+    return (dt.date.fromisoformat(setting("period_start")), dt.date.fromisoformat(setting("period_end")))
+
+
 def get_member(badge: str) -> dict | None:
     row = db().execute("SELECT * FROM members WHERE badge=?", (badge,)).fetchone()
     return dict(row) if row else None
@@ -85,7 +93,8 @@ def valid_badge(b: str) -> bool:
 
 @app.context_processor
 def _globals():
-    return {"year": int(setting("year") or 2027), "is_admin": session.get("admin")}
+    p = period()
+    return {"period": p, "period_label": logic.period_label(p), "is_admin": session.get("admin")}
 
 
 # --------------------------------------------------------------------------
@@ -119,7 +128,7 @@ def api_member(badge):
     sub = db().execute("SELECT * FROM submissions WHERE badge=?", (badge,)).fetchone()
     return jsonify(
         member=m,
-        year=int(setting("year")),
+        period={"start": setting("period_start"), "end": setting("period_end")},
         locked=setting("locked") == "1",
         submission=(dict(sv=json.loads(sub["sv"]), pto=json.loads(sub["pto"]),
                          submitted_at=sub["submitted_at"]) if sub else None),
@@ -139,7 +148,7 @@ def api_submit():
     pto = data.get("pto") or []
     if not isinstance(sv, list) or not isinstance(pto, list):
         return jsonify(ok=False, errors=["Malformed submission."]), 400
-    errors = logic.check_submission(m, sv, pto, int(setting("year")))
+    errors = logic.check_submission(m, sv, pto, period())
     if errors:
         return jsonify(ok=False, errors=errors), 400
     sv = [sorted(block) for block in sv]
@@ -251,15 +260,31 @@ def admin_roster():
 @admin_required
 def admin_settings():
     action = request.form.get("action")
-    if action == "year":
+    if action == "period":
         try:
-            y = int(request.form.get("year", ""))
-            assert 2000 <= y <= 2100
-        except (ValueError, AssertionError):
-            flash("Enter a valid year.", "error")
+            start = dt.date.fromisoformat(request.form.get("period_start", ""))
+            end = dt.date.fromisoformat(request.form.get("period_end", ""))
+        except ValueError:
+            flash("Enter both a start date and an end date.", "error")
             return redirect(url_for("admin"))
-        set_setting("year", y)
-        flash(f"Selection year set to {y}.", "ok")
+        if end < start:
+            flash("The end date must be on or after the start date.", "error")
+            return redirect(url_for("admin"))
+        if (end - start).days > 730:
+            flash("The selection period can be at most two years long.", "error")
+            return redirect(url_for("admin"))
+        set_setting("period_start", start.isoformat())
+        set_setting("period_end", end.isoformat())
+        msg = f"Selection period set to {logic.fmt_short(start)} – {logic.fmt_short(end)}."
+        outside = 0
+        for r in db().execute("SELECT sv, pto FROM submissions"):
+            dates = [d for block in json.loads(r["sv"]) for d in block] + [p["date"] for p in json.loads(r["pto"])]
+            if any(not start.isoformat() <= d <= end.isoformat() for d in dates):
+                outside += 1
+        if outside:
+            msg += (f" {outside} existing submission(s) include dates outside this period; "
+                    "those dates will not be awarded unless the member changes them.")
+        flash(msg, "ok")
     elif action in ("lock", "unlock"):
         set_setting("locked", int(action == "lock"))
         flash("Selections closed." if action == "lock" else "Selections reopened.", "ok")
@@ -297,7 +322,7 @@ def admin_run():
     if not members:
         flash("Upload a roster first.", "error")
         return redirect(url_for("admin"))
-    res = logic.assign(members, sv, pto, int(setting("year")))
+    res = logic.assign(members, sv, pto, period())
     conn = db()
     for t in ("awards", "sv_review", "pto_denied"):
         conn.execute(f"DELETE FROM {t}")
@@ -334,10 +359,12 @@ def admin_calendar():
         return redirect(url_for("admin"))
     members = all_members()
     submitted = {r["badge"] for r in db().execute("SELECT badge FROM submissions")}
-    year = int(setting("year"))
-    data = logic.calendar_workbook(members, stored_result(), year, submitted)
+    p = period()
+    data = logic.calendar_workbook(members, stored_result(), p, submitted)
+    label = logic.period_label(p)
+    name = label if label.isdigit() else f"{p[0].isoformat()}_to_{p[1].isoformat()}"
     return send_file(BytesIO(data), as_attachment=True,
-                     download_name=f"BFD_Leave_Calendar_{year}.xlsx",
+                     download_name=f"BFD_Leave_Calendar_{name}.xlsx",
                      mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 

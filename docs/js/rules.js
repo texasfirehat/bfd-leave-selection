@@ -35,9 +35,14 @@
   }
 
   // ---- Validation ----
-  function checkDay(iso, b, year) {
+  /* A selection period is {start, end}: ISO dates, both inclusive. */
+  function periodLabel(p) {
+    const y = p.start.slice(0, 4);
+    return p.start === `${y}-01-01` && p.end === `${y}-12-31` ? y : `${fmtShort(p.start)} – ${fmtShort(p.end)}`;
+  }
+  function checkDay(iso, b, period) {
     if (!isIso(iso)) return "Enter a valid date.";
-    if (Number(iso.slice(0, 4)) !== year) return `${fmt(iso)} is outside the ${year} selection year.`;
+    if (iso < period.start || iso > period.end) return `${fmt(iso)} is outside the selection period (${fmtShort(period.start)} – ${fmtShort(period.end)}).`;
     const on = battOn(iso);
     if (on !== b) {
       const [p, n] = nearestShifts(iso, b);
@@ -46,10 +51,10 @@
     return null;
   }
 
-  function checkSvBlock(days, b, year) {
+  function checkSvBlock(days, b, period) {
     if (days.length !== 2 && days.length !== 4) return "Seniority vacation must be exactly 2 or 4 shifts.";
     if (new Set(days).size !== days.length) return "The same date was entered twice.";
-    for (const d of days) { const e = checkDay(d, b, year); if (e) return e; }
+    for (const d of days) { const e = checkDay(d, b, period); if (e) return e; }
     const s = [...days].sort();
     for (let i = 1; i < s.length; i++) {
       if (shiftIdx(s[i]) - shiftIdx(s[i - 1]) !== 1) {
@@ -62,12 +67,12 @@
     return null;
   }
 
-  function checkSubmission(member, sv, pto, year) {
+  function checkSubmission(member, sv, pto, period) {
     const errors = [];
     if (!Array.isArray(sv) || sv.length !== 3) errors.push("Three seniority vacation choices are required.");
     const keys = [];
     (sv || []).forEach((block, i) => {
-      const e = checkSvBlock(block, member.battalion, year);
+      const e = checkSvBlock(block, member.battalion, period);
       if (e) errors.push(`SV choice ${i + 1}: ${e}`);
       keys.push([...block].sort().join());
     });
@@ -77,7 +82,7 @@
       if (p.code !== "V" && p.code !== "H") errors.push(`PTO on ${p.date} must be coded V or H.`);
       if (seen.has(p.date)) errors.push(`PTO on ${fmt(p.date)} was entered twice.`);
       seen.add(p.date);
-      const e = checkDay(p.date, member.battalion, year);
+      const e = checkDay(p.date, member.battalion, period);
       if (e) errors.push(`PTO: ${e}`);
     }
     return errors;
@@ -102,7 +107,7 @@
 
   // ---- Sort and assign ----
   /* members: {badge: member}; subs: {badge: {sv: [[iso..] x3], pto: [{date, code}]}} */
-  function assign(members, subs, year, cap = MAX_PER_DAY) {
+  function assign(members, subs, period, cap = MAX_PER_DAY) {
     const res = { awards: [], svReview: [], ptoDenied: [] };
     const taken = {}, hasLeave = {};
     const grant = (badge, date, code, source, choice) => {
@@ -119,7 +124,7 @@
       subs[m.badge].sv.forEach((block, i) => {
         if (done) return;
         const days = [...block].sort();
-        const err = checkSvBlock(days, m.battalion, year);
+        const err = checkSvBlock(days, m.battalion, period);
         if (err) { notes.push(`Choice ${i + 1} no longer valid: ${err}`); return; }
         const full = days.filter((d) => (taken[d] || []).length >= cap);
         if (full.length) { notes.push(`Choice ${i + 1} full on ${full.map(fmt).join(", ")}`); return; }
@@ -132,7 +137,7 @@
     // 2. Single PTO: captains (rank date), engineers (rank date), firefighters (hire date), others last.
     for (const m of [...withSubs].sort(byPto)) {
       for (const p of [...(subs[m.badge].pto || [])].sort((a, b) => cmp(a.date, b.date))) {
-        let reason = checkDay(p.date, m.battalion, year);
+        let reason = checkDay(p.date, m.battalion, period);
         if (!reason && hasLeave[m.badge] && hasLeave[m.badge].has(p.date)) reason = "Already awarded SV that day";
         if (!reason && (taken[p.date] || []).length >= cap) reason = `Day full (${cap} on leave)`;
         if (reason) res.ptoDenied.push({ badge: m.badge, date: p.date, code: p.code, reason });
@@ -233,13 +238,13 @@
     return ws;
   }
 
-  function buildCalendar(ExcelJS, members, res, year, submitted) {
+  function buildCalendar(ExcelJS, members, res, period, submitted) {
     const wb = new ExcelJS.Workbook();
     const byDay = {};
     res.awards.forEach((a) => (byDay[a.date] = byDay[a.date] || []).push(a));
     Object.values(byDay).forEach((v) => v.sort((a, b) => (a.source === "SV" ? 0 : 1) - (b.source === "SV" ? 0 : 1)));
     const rows = [];
-    for (let d = `${year}-01-01`; Number(d.slice(0, 4)) === year; d = addDays(d, 1)) {
+    for (let d = period.start; d <= period.end; d = addDays(d, 1)) {
       const leaves = (byDay[d] || []).slice(0, MAX_PER_DAY).map((a) => `${shortName(members[a.badge])} ${a.code}`);
       while (leaves.length < 5) leaves.push(null);
       rows.push([xDate(d), ...leaves, `${battOn(d)}-Battalion`]);
@@ -304,10 +309,11 @@
     }
     return out;
   }
-  /* Random but valid selections, crowded into the first weeks of the year so the 5-per-day cap matters. */
-  function randomSubmission(m, year, r) {
+  /* Random but valid selections, crowded into the first weeks of the period so the 5-per-day cap matters. */
+  function randomSubmission(m, period, r) {
     const tours = [];
-    for (let d = `${year}-01-01`; tours.length < 20; d = addDays(d, 1)) if (battOn(d) === m.battalion && isDay1(d)) tours.push(d);
+    for (let d = period.start; d <= period.end; d = addDays(d, 1)) if (battOn(d) === m.battalion && isDay1(d)) tours.push(d);
+    if (tours.length < 14) return { sv: [], pto: [] };  // period too short for the random demo pattern
     const picks = [0, 1, 2, 3, 4].sort(() => r() - 0.5).slice(0, 3);
     const sv = picks.map((k) => {
       const d = tours[k], blk = [d, addDays(d, 1)];
@@ -320,7 +326,7 @@
 
   return {
     ANCHOR, MAX_PER_DAY, RANK_GROUP_NAMES, mod, dayNum, isoOf, addDays, battOn, isDay1, shiftIdx, nextShift, prevShift,
-    fmt, fmtShort, checkDay, checkSvBlock, checkSubmission, rankGroup, bySeniority, byPto, assign,
+    fmt, fmtShort, periodLabel, checkDay, checkSvBlock, checkSubmission, rankGroup, bySeniority, byPto, assign,
     parseRoster, buildCalendar, rosterTemplate, sampleRoster, randomSubmission, rng,
   };
 });

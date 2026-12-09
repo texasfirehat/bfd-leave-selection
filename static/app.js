@@ -27,9 +27,9 @@
     while (battOn(n) !== b) n = addDays(n, 1);
     return [p, n];
   }
-  function checkDay(iso, b, year) {
+  function checkDay(iso, b, period) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(iso || "")) return "Enter a date.";
-    if (Number(iso.slice(0, 4)) !== year) return `${fmt(iso)} is outside the ${year} selection year.`;
+    if (iso < period.start || iso > period.end) return `${fmt(iso)} is outside the selection period (${fmtShort(period.start)} – ${fmtShort(period.end)}).`;
     const on = battOn(iso);
     if (on !== b) {
       const [p, n] = nearestShifts(iso, b);
@@ -72,41 +72,61 @@
       </div></section>`;
   }
 
+  // ---- Selection period helpers (S.period = {start, end}, ISO dates, inclusive) ----
+  const monthKey = (iso) => iso.slice(0, 7);
+  const addMonths = (key, k) => {
+    const [y, m] = key.split("-").map(Number), t = y * 12 + (m - 1) + k;
+    return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, "0")}`;
+  };
+  const inPeriod = (S, iso) => iso >= S.period.start && iso <= S.period.end;
+  const periodText = (p) => {
+    const y = p.start.slice(0, 4);
+    return p.start === `${y}-01-01` && p.end === `${y}-12-31` ? `in ${y}` : `between ${fmtShort(p.start)} and ${fmtShort(p.end)}`;
+  };
+
   // ---- Month calendar ----
   function calendarHtml(S, selected, others, legendOther) {
     const [y, mo] = S.calMonth.split("-").map(Number);
-    const first = `${S.calMonth}-01`;
-    const startDow = new Date(dayNum(first) * 864e5).getUTCDay();
+    const startDow = new Date(Date.UTC(y, mo - 1, 1)).getUTCDay();
     const days = new Date(Date.UTC(y, mo, 0)).getUTCDate();
     const name = new Date(Date.UTC(y, mo - 1, 1)).toLocaleString("en-US", { month: "long", timeZone: "UTC" });
-    let cells = DOW.map((d) => `<div class="cal-dow">${d[0]}${d[1]}</div>`).join("");
-    cells += "<div></div>".repeat(startDow);
+    const firstM = monthKey(S.period.start), lastM = monthKey(S.period.end);
+    let cells = DOW.map((d) => `<div class="cal-dow">${d.slice(0, 2)}</div>`).join("") + "<div></div>".repeat(startDow);
+    let anyOut = false;
     for (let d = 1; d <= days; d++) {
       const iso = `${S.calMonth}-${String(d).padStart(2, "0")}`;
-      const b = battOn(iso), mine = b === S.m.battalion;
-      const cls = ["cal-day", mine ? "mine" : "", selected.includes(iso) ? "sel" : (others.includes(iso) ? "other" : "")].join(" ");
-      cells += `<button type="button" class="${cls}" data-day="${iso}" title="${fmt(iso)} · ${b}-Battalion">${d}<small>${b}</small></button>`;
+      const b = battOn(iso), out = !inPeriod(S, iso);
+      anyOut = anyOut || out;
+      const cls = ["cal-day", out ? "out" : b === S.m.battalion ? "mine" : "",
+        selected.includes(iso) ? "sel" : others.includes(iso) ? "other" : ""].join(" ");
+      const title = out ? `${fmt(iso)} · outside the selection period` : `${fmt(iso)} · ${b}-Battalion`;
+      cells += `<button type="button" class="${cls}" data-day="${iso}" title="${title}">${d}<small>${b}</small></button>`;
     }
     return `<div class="cal">
-      <div class="cal-head"><button type="button" data-cal="-1" ${mo === 1 ? "disabled" : ""} aria-label="Previous month">‹</button>
+      <div class="cal-head"><button type="button" data-cal="-1" ${S.calMonth <= firstM ? "disabled" : ""} aria-label="Previous month">‹</button>
         <button type="button" class="cal-month" data-wheel aria-haspopup="listbox" aria-expanded="false" title="Choose a month">${name} ${y} <span class="caret">▾</span></button>
-        <button type="button" data-cal="1" ${mo === 12 ? "disabled" : ""} aria-label="Next month">›</button></div>
-      ${monthWheel(y, mo, selected)}
+        <button type="button" data-cal="1" ${S.calMonth >= lastM ? "disabled" : ""} aria-label="Next month">›</button></div>
+      ${monthWheel(S, selected)}
       <div class="cal-grid">${cells}</div>
       <div class="cal-legend"><span><i style="background:#fff;border:1px solid var(--brand-blue)"></i>Your shift (${S.m.battalion})</span>
         <span><i style="background:var(--brand-red)"></i>Selected</span>
-        ${legendOther ? `<span><i style="background:#fdf3cf;border:1px solid var(--brand-yellow)"></i>${legendOther}</span>` : ""}</div>
+        ${legendOther ? `<span><i style="background:#fdf3cf;border:1px solid var(--brand-yellow)"></i>${legendOther}</span>` : ""}
+        ${anyOut ? `<span><i class="lg-out"></i>Outside selection period</span>` : ""}</div>
     </div>`;
   }
+
   // ---- Month picker: a scroll wheel that opens when the month name is clicked ----
   const WHEEL_ROW = 40;
   const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-  function monthWheel(y, mo, selected) {
-    const items = MONTHS.map((name, i) => {
-      const key = `${y}-${String(i + 1).padStart(2, "0")}`;
+  function monthWheel(S, selected) {
+    const firstM = monthKey(S.period.start), lastM = monthKey(S.period.end);
+    const twoYears = firstM.slice(0, 4) !== lastM.slice(0, 4);
+    let items = "";
+    for (let key = firstM; key <= lastM; key = addMonths(key, 1)) {
       const n = selected.filter((d) => d.startsWith(key)).length;
-      return `<div class="wheel-item${i + 1 === mo ? " on" : ""}" role="option" aria-selected="${i + 1 === mo}" data-month="${key}">${name}${n ? ` <span class="wheel-count">${n}</span>` : ""}</div>`;
-    }).join("");
+      const label = MONTHS[Number(key.slice(5)) - 1] + (twoYears ? ` ${key.slice(0, 4)}` : "");
+      items += `<div class="wheel-item${key === S.calMonth ? " on" : ""}" role="option" aria-selected="${key === S.calMonth}" data-month="${key}">${label}${n ? ` <span class="wheel-count">${n}</span>` : ""}</div>`;
+    }
     return `<div class="wheel-pop" hidden><div class="wheel-band"></div>
       <div class="wheel" role="listbox" tabindex="0" aria-label="Month">
         <div class="wheel-pad"></div>${items}<div class="wheel-pad"></div></div>
@@ -146,9 +166,7 @@
   function bindCalendar(S, root, onDay) {
     bindWheel(S, root);
     $$("[data-cal]", root).forEach((btn) => btn.onclick = () => {
-      let [y, m] = S.calMonth.split("-").map(Number);
-      m += Number(btn.dataset.cal);
-      S.calMonth = `${y}-${String(m).padStart(2, "0")}`;
+      S.calMonth = addMonths(S.calMonth, Number(btn.dataset.cal));
       render(S);
     });
     $$("[data-day]", root).forEach((btn) => btn.onclick = () => onDay(btn.dataset.day));
@@ -168,7 +186,7 @@
     return m ? `<div class="msg ${m.kind}" role="${m.kind === "error" ? "alert" : "status"}">${esc(m.text)}</div>` : `<div class="msg"></div>`;
   }
   function firstTourExample(S) {
-    let d = `${S.year}-01-01`;
+    let d = S.period.start;
     while (!(battOn(d) === S.m.battalion && mod(dayNum(d) - ANCHOR, 6) % 2 === 0)) d = addDays(d, 1);
     const a = [d, nextShift(d)]; a.push(nextShift(a[1])); a.push(nextShift(a[2]));
     return a;
@@ -187,19 +205,19 @@
     if (cur.length && cur.length < 4) {
       const before = prevShift(cur[0]), after = nextShift(cur[cur.length - 1]);
       const lo = shiftIdx(cur[0]), hi = shiftIdx(cur[cur.length - 1]);
-      if (Number(before.slice(0, 4)) === S.year && completable(lo - 1, hi)) sugg.push(before);
-      if (Number(after.slice(0, 4)) === S.year && completable(lo, hi + 1)) sugg.push(after);
+      if (inPeriod(S, before) && completable(lo - 1, hi)) sugg.push(before);
+      if (inPeriod(S, after) && completable(lo, hi + 1)) sugg.push(after);
     }
     const ex = firstTourExample(S);
     return `<section class="card" id="step">
       ${progress(i)}
       <div class="step-head"><span class="step-tag">Step ${i + 1} of ${STEPS}</span>
         <h2>Seniority vacation · ${ORD[i]} choice</h2></div>
-      <p>Choose <b>2 or 4 consecutive ${S.m.battalion}-Battalion shifts</b> in ${S.year}. Because shifts are 48 hours on and 96 off,
+      <p>Choose <b>2 or 4 consecutive ${S.m.battalion}-Battalion shifts</b> ${periodText(S.period)}. Because shifts are 48 hours on and 96 off,
         SV must <b>start on day 1 of a tour</b>: 2 shifts are days 1 and 2, and
         4 shifts are days 1, 2, 7 and 8 — for example ${ex.map(fmt).join(", ")}.</p>
       <div class="row">
-        <input type="date" id="date" class="input" min="${S.year}-01-01" max="${S.year}-12-31">
+        <input type="date" id="date" class="input" min="${S.period.start}" max="${S.period.end}">
         <button type="button" id="add" class="btn btn-primary">Add date</button>
       </div>
       ${msgHtml(S)}
@@ -218,14 +236,14 @@
 
   function addSv(S, i, iso) {
     const cur = S.sv[i];
-    const err = checkDay(iso, S.m.battalion, S.year);
+    const err = checkDay(iso, S.m.battalion, S.period);
     if (err) return fail(S, err);
     if (cur.includes(iso)) return fail(S, `${fmt(iso)} is already in this choice.`);
     if (cur.length >= 4) return fail(S, "Seniority vacation is at most 4 shifts.");
     if (cur.length) {
       const idx = shiftIdx(iso), lo = shiftIdx(cur[0]), hi = shiftIdx(cur[cur.length - 1]);
       if (idx !== lo - 1 && idx !== hi + 1) {
-        const opts = [prevShift(cur[0]), nextShift(cur[cur.length - 1])].filter((d) => Number(d.slice(0, 4)) === S.year);
+        const opts = [prevShift(cur[0]), nextShift(cur[cur.length - 1])].filter((d) => inPeriod(S, d));
         return fail(S, `${fmt(iso)} is not consecutive with your other dates. SV shifts must be back to back` +
           (opts.length ? `: the next date in this vacation would be ${opts.map(fmt).join(" or ")}.` : "."));
       }
@@ -280,10 +298,10 @@
     return `<section class="card" id="step">
       ${progress(3)}
       <div class="step-head"><span class="step-tag">Step 4 of ${STEPS}</span><h2>Single PTO days</h2></div>
-      <p>Add any single ${S.m.battalion}-Battalion shifts you want off in ${S.year}. Enter a date; once it is accepted, choose
+      <p>Add any single ${S.m.battalion}-Battalion shifts you want off ${periodText(S.period)}. Enter a date; once it is accepted, choose
         <b>V</b> or <b>H</b>. Single PTO is awarded after all seniority vacation, in rank order. This step is optional.</p>
       <div class="row">
-        <input type="date" id="date" class="input" min="${S.year}-01-01" max="${S.year}-12-31" value="${pending || ""}">
+        <input type="date" id="date" class="input" min="${S.period.start}" max="${S.period.end}" value="${pending || ""}">
         <button type="button" id="check" class="btn btn-primary">Check date</button>
       </div>
       ${msgHtml(S)}
@@ -304,7 +322,7 @@
   }
   function checkPto(S, iso) {
     S.pending = null;
-    const err = checkDay(iso, S.m.battalion, S.year);
+    const err = checkDay(iso, S.m.battalion, S.period);
     if (err) return fail(S, err);
     if (S.pto.some((p) => p.date === iso)) return fail(S, `${fmt(iso)} is already on your PTO list.`);
     S.pending = iso;
@@ -391,7 +409,7 @@
     $("#step")?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
   function calMonthFor(S, dates) {
-    return dates.length ? dates[dates.length - 1].slice(0, 7) : (S.calMonth || `${S.year}-01`);
+    return dates.length ? dates[dates.length - 1].slice(0, 7) : (S.calMonth || monthKey(S.period.start));
   }
 
   function render(S) {
@@ -414,7 +432,7 @@
   async function startSelection(badge) {
     const { status, body } = await getJSON(`/api/member/${badge}`);
     if (status !== 200) { $("#flow").innerHTML = `<div class="alert alert-error">Could not load badge ${esc(badge)}.</div>`; return; }
-    const S = { m: body.member, year: body.year, locked: body.locked, sv: [[], [], []], pto: [], step: 0, calMonth: `${body.year}-01` };
+    const S = { m: body.member, period: body.period, locked: body.locked, sv: [[], [], []], pto: [], step: 0, calMonth: monthKey(body.period.start) };
     if (body.submission) {
       S.sv = body.submission.sv; S.pto = body.submission.pto; S.submittedAt = body.submission.submitted_at;
       S.step = 4;

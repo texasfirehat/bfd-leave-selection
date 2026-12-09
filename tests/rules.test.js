@@ -2,6 +2,8 @@
 const assert = require("assert");
 const R = require("../docs/js/rules.js");
 const add = R.addDays;
+const P27 = { start: "2027-01-01", end: "2027-12-31" };
+const FY = { start: "2026-10-01", end: "2027-09-30" };
 let n = 0;
 const t = (name, fn) => { fn(); n++; console.log("ok -", name); };
 const firstDay1 = (b, from) => { let d = from; while (!(R.battOn(d) === b && R.isDay1(d))) d = add(d, 1); return d; };
@@ -15,13 +17,13 @@ t("rotation anchor", () => {
 });
 t("SV blocks", () => {
   const d = firstDay1("B", "2027-01-01");
-  assert.strictEqual(R.checkSvBlock([d, add(d, 1)], "B", 2027), null);
-  assert.strictEqual(R.checkSvBlock([d, add(d, 1), add(d, 6), add(d, 7)], "B", 2027), null);
-  assert.match(R.checkSvBlock([add(d, 1), add(d, 6)], "B", 2027), /day 1/);
-  assert.match(R.checkSvBlock([d, add(d, 6)], "B", 2027), /consecutive/);
-  assert.match(R.checkSvBlock([d, add(d, 1), add(d, 6)], "B", 2027), /2 or 4/);
-  assert.match(R.checkSvBlock([add(d, 2), add(d, 3)], "B", 2027), /C-Battalion/);
-  assert.match(R.checkDay(add(d, 4), "B", 2027), /an A-Battalion/);
+  assert.strictEqual(R.checkSvBlock([d, add(d, 1)], "B", P27), null);
+  assert.strictEqual(R.checkSvBlock([d, add(d, 1), add(d, 6), add(d, 7)], "B", P27), null);
+  assert.match(R.checkSvBlock([add(d, 1), add(d, 6)], "B", P27), /day 1/);
+  assert.match(R.checkSvBlock([d, add(d, 6)], "B", P27), /consecutive/);
+  assert.match(R.checkSvBlock([d, add(d, 1), add(d, 6)], "B", P27), /2 or 4/);
+  assert.match(R.checkSvBlock([add(d, 2), add(d, 3)], "B", P27), /C-Battalion/);
+  assert.match(R.checkDay(add(d, 4), "B", P27), /an A-Battalion/);
 });
 const mk = (badge, b, rank, hire, rd) => ({ badge, first: "F", last: "L" + badge, battalion: b, rank, hire_date: hire, rank_date: rd || hire });
 t("SV seniority, cap and fallback", () => {
@@ -31,7 +33,7 @@ t("SV seniority, cap and fallback", () => {
   for (let i = 1; i <= 7; i++) members[String(i).padStart(4, "0")] = mk(String(i).padStart(4, "0"), "A", "Firefighter", `20${10 + i}-01-01`);
   for (let i = 11; i <= 20; i++) members[String(i).padStart(4, "0")] = mk(String(i).padStart(4, "0"), "A", "Firefighter", `2030-01-${String(i - 10).padStart(2, "0")}`);
   const subs = Object.fromEntries(Object.keys(members).map((b) => [b, { sv: [blk, alt, alt2], pto: [] }]));
-  const r = R.assign(members, subs, 2027);
+  const r = R.assign(members, subs, P27);
   const choice = Object.fromEntries(r.awards.map((a) => [a.badge, a.choice]));
   assert.deepStrictEqual(["0001", "0002", "0003", "0004", "0005"].map((b) => choice[b]), [1, 1, 1, 1, 1]);
   assert.strictEqual(choice["0006"], 2);
@@ -46,14 +48,14 @@ t("PTO rank order", () => {
     "0007": mk("0007", "C", "Firefighter", "1991-01-01"),
   };
   const subs = Object.fromEntries(Object.keys(m).map((b) => [b, { sv: [], pto: [{ date: day, code: "V" }] }]));
-  const r = R.assign(m, subs, 2027);
+  const r = R.assign(m, subs, P27);
   assert.deepStrictEqual(r.awards.map((a) => a.badge), ["0005", "0004", "0003", "0002", "0001"]);
   assert.deepStrictEqual(r.ptoDenied.map((x) => x.badge).sort(), ["0006", "0007"]);
 });
 t("PTO denied on own SV day", () => {
   const d = firstDay1("B", "2027-05-01"), blk = [d, add(d, 1)];
   const r = R.assign({ "0001": mk("0001", "B", "Captain", "2000-01-01") },
-    { "0001": { sv: [blk, blk, blk], pto: [{ date: d, code: "H" }] } }, 2027);
+    { "0001": { sv: [blk, blk, blk], pto: [{ date: d, code: "H" }] } }, P27);
   assert.strictEqual(r.ptoDenied[0].reason, "Already awarded SV that day");
 });
 t("roster parsing", () => {
@@ -69,6 +71,18 @@ t("roster parsing", () => {
 });
 t("random demo selections are always valid", () => {
   const r = R.rng(1);
-  for (const m of R.sampleRoster()) assert.deepStrictEqual(R.checkSubmission(m, ...Object.values(R.randomSubmission(m, 2027, r)), 2027), []);
+  for (const m of R.sampleRoster()) assert.deepStrictEqual(R.checkSubmission(m, ...Object.values(R.randomSubmission(m, P27, r)), P27), []);
+});
+t("selection period", () => {
+  assert.strictEqual(R.periodLabel(P27), "2027");
+  assert.strictEqual(R.periodLabel(FY), "10/01/2026 – 09/30/2027");
+  let d = "2027-10-01"; while (R.battOn(d) !== "B") d = add(d, 1);
+  assert.match(R.checkDay(d, "B", FY), /outside the selection period \(10\/01\/2026 – 09\/30\/2027\)/);
+  d = "2026-10-01"; while (R.battOn(d) !== "B") d = add(d, 1);
+  assert.strictEqual(R.checkDay(d, "B", FY), null);
+  let s = add("2027-09-30", -3); while (!(R.battOn(s) === "A" && R.isDay1(s))) s = add(s, -1);
+  assert.match(R.checkSvBlock([s, add(s, 1), add(s, 6), add(s, 7)], "A", FY), /outside the selection period/);
+  const rr = R.rng(2);
+  for (const m of R.sampleRoster()) { const x = R.randomSubmission(m, FY, rr); assert.deepStrictEqual(R.checkSubmission(m, x.sv, x.pto, FY), []); }
 });
 console.log(`\n${n} passed`);

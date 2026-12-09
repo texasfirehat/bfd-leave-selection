@@ -30,10 +30,13 @@
 
   <section class="card">
     <h2>2 · Selection period</h2>
-    <form method="post" action="{{ url_for('admin_settings') }}" class="row">
-      <input type="hidden" name="action" value="year">
-      <label class="label-inline" for="year">Selection year</label>
-      <input class="input input-sm" id="year" name="year" type="number" value="{{ year }}">
+    <p class="muted">The first and last days members may choose for leave. Every date entered is checked against this range.</p>
+    <form method="post" action="{{ url_for('admin_settings') }}" class="row period-form">
+      <input type="hidden" name="action" value="period">
+      <label class="label-inline" for="period_start">Start</label>
+      <input class="input" id="period_start" name="period_start" type="date" value="{{ period[0].isoformat() }}" required>
+      <label class="label-inline" for="period_end">End</label>
+      <input class="input" id="period_end" name="period_end" type="date" value="{{ period[1].isoformat() }}" required>
       <button class="btn">Save</button>
     </form>
     <form method="post" action="{{ url_for('admin_settings') }}" class="row">

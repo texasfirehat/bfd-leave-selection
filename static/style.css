@@ -178,3 +178,8 @@ nav a.active { background: rgba(255,255,255,.14); color: #fff; box-shadow: inset
 .table td { padding: 7px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
 .table tbody tr:nth-child(even) td { background: #f8f9fb; }
 .ran { margin: 12px 0 0; }
+
+/* Days outside the selection period */
+.cal-day.out { background: repeating-linear-gradient(135deg, #f4f4f4 0 6px, #ebebeb 6px 12px); color: #b5b5b5; border-color: transparent; }
+.cal-legend .lg-out { background: repeating-linear-gradient(135deg, #f4f4f4 0 3px, #dcdcdc 3px 6px); border: 1px solid #d0d0d0; }
+.period-form .input[type=date] { width: 170px; }

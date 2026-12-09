@@ -56,23 +56,47 @@ def fmt(day: dt.date) -> str:
 # --------------------------------------------------------------------------
 # Validation of what a member submits
 # --------------------------------------------------------------------------
-def check_day(day: dt.date, battalion: str, year: int) -> str | None:
+Period = tuple  # (first day, last day) of the selection period, inclusive
+
+
+def fmt_short(day: dt.date) -> str:
+    return day.strftime("%m/%d/%Y")
+
+
+def period_label(period: Period) -> str:
+    """'2027' for a calendar year, otherwise '10/01/2026 – 09/30/2027'."""
+    start, end = period
+    if start.year == end.year and (start.month, start.day) == (1, 1) and (end.month, end.day) == (12, 31):
+        return str(start.year)
+    return f"{fmt_short(start)} – {fmt_short(end)}"
+
+
+def period_days(period: Period):
+    d = period[0]
+    while d <= period[1]:
+        yield d
+        d += dt.timedelta(days=1)
+
+
+def check_day(day: dt.date, battalion: str, period: Period) -> str | None:
     """Return an error message, or None when the day is acceptable."""
-    if day.year != year:
-        return f"{fmt(day)} is outside the {year} selection year."
+    start, end = period
+    if not start <= day <= end:
+        return (f"{fmt(day)} is outside the selection period "
+                f"({fmt_short(start)} – {fmt_short(end)}).")
     on = battalion_on(day)
     if on != battalion:
         return f"{fmt(day)} is {'an' if on == 'A' else 'a'} {on}-Battalion day. You are on {battalion}-Battalion."
     return None
 
 
-def check_sv_block(days: list[dt.date], battalion: str, year: int) -> str | None:
+def check_sv_block(days: list[dt.date], battalion: str, period: Period) -> str | None:
     if len(days) not in (2, 4):
         return "Seniority vacation must be exactly 2 or 4 shifts."
     if len(set(days)) != len(days):
         return "The same date was entered twice."
     for d in days:
-        err = check_day(d, battalion, year)
+        err = check_day(d, battalion, period)
         if err:
             return err
     ordered = sorted(days)
@@ -87,7 +111,7 @@ def check_sv_block(days: list[dt.date], battalion: str, year: int) -> str | None
     return None
 
 
-def check_submission(member: dict, sv: list[list[str]], pto: list[dict], year: int) -> list[str]:
+def check_submission(member: dict, sv: list[list[str]], pto: list[dict], period: Period) -> list[str]:
     errors: list[str] = []
     batt = member["battalion"]
     if len(sv) != 3:
@@ -99,7 +123,7 @@ def check_submission(member: dict, sv: list[list[str]], pto: list[dict], year: i
         except ValueError:
             errors.append(f"SV choice {i} contains an invalid date.")
             continue
-        err = check_sv_block(days, batt, year)
+        err = check_sv_block(days, batt, period)
         if err:
             errors.append(f"SV choice {i}: {err}")
         blocks.append(tuple(sorted(days)))
@@ -117,7 +141,7 @@ def check_submission(member: dict, sv: list[list[str]], pto: list[dict], year: i
         if d in seen:
             errors.append(f"PTO on {fmt(d)} was entered twice.")
         seen.add(d)
-        err = check_day(d, batt, year)
+        err = check_day(d, batt, period)
         if err:
             errors.append(f"PTO: {err}")
     return errors
@@ -268,7 +292,7 @@ def pto_key(m: dict):
 
 
 def assign(members: dict[str, dict], sv: dict[str, list[list[str]]],
-           pto: dict[str, list[dict]], year: int, cap: int = MAX_PER_DAY) -> Result:
+           pto: dict[str, list[dict]], period: Period, cap: int = MAX_PER_DAY) -> Result:
     """members: badge -> member; sv: badge -> [choice1, choice2, choice3] (ISO dates);
     pto: badge -> [{date, code}]."""
     res = Result()
@@ -287,7 +311,7 @@ def assign(members: dict[str, dict], sv: dict[str, list[list[str]]],
         notes = []
         for i, block in enumerate(sv[b], start=1):
             days = sorted(parse_iso(x) for x in block)
-            err = check_sv_block(days, m["battalion"], year)
+            err = check_sv_block(days, m["battalion"], period)
             if err:
                 notes.append(f"Choice {i} no longer valid: {err}")
                 continue
@@ -307,7 +331,7 @@ def assign(members: dict[str, dict], sv: dict[str, list[list[str]]],
         b = m["badge"]
         for p in sorted(pto[b], key=lambda p: p["date"]):
             d = parse_iso(p["date"])
-            err = check_day(d, m["battalion"], year)
+            err = check_day(d, m["battalion"], period)
             if err:
                 reason = err
             elif d in has_leave.get(b, set()):
@@ -360,7 +384,7 @@ def short_name(m: dict) -> str:
     return f"{m['last']}, {initial}".strip().rstrip(",")
 
 
-def calendar_workbook(members: dict[str, dict], res: Result, year: int,
+def calendar_workbook(members: dict[str, dict], res: Result, period: Period,
                       submitted: set[str]) -> bytes:
     wb = Workbook()
     ws = wb.active
@@ -377,9 +401,8 @@ def calendar_workbook(members: dict[str, dict], res: Result, year: int,
         v.sort(key=lambda a: 0 if a["source"] == "SV" else 1)
 
     batt_fill = {"A": "FFFFFF", "B": LIGHT, "C": "FFFFFF"}
-    day = dt.date(year, 1, 1)
     r = 2
-    while day.year == year:
+    for day in period_days(period):
         batt = battalion_on(day)
         ws.cell(row=r, column=1, value=day).number_format = "ddd mm/dd/yyyy"
         for j, a in enumerate(by_day.get(day.isoformat(), [])[:MAX_PER_DAY]):
@@ -390,7 +413,6 @@ def calendar_workbook(members: dict[str, dict], res: Result, year: int,
             cell.font = Font(name="Calibri", size=11)
             cell.border = Border(bottom=THIN)
             cell.fill = PatternFill("solid", fgColor=batt_fill[batt])
-        day += dt.timedelta(days=1)
         r += 1
     ws.column_dimensions["A"].width = 17
     for col in "BCDEF":

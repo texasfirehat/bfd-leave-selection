@@ -13,7 +13,7 @@
       <img class="logo" src="{{ url_for('static', filename='logo.png') }}" alt="Baytown Fire Department logo">
       <span class="brand-text">
         <span class="brand-name">Baytown Fire Department</span>
-        <span class="brand-sub">Annual Leave Selection · {{ year }}</span>
+        <span class="brand-sub">Annual Leave Selection · {{ period_label }}</span>
       </span>
     </a>
     <nav>
@@ -30,7 +30,6 @@
   {% block content %}{% endblock %}
 </main>
 <footer class="wrap footer">Baytown Fire Department · Shift rotation B–B–C–C–A–A (B-Battalion on 12/09/2026)</footer>
-<script>window.BFD = { year: {{ year }} };</script>
 <script src="{{ url_for('static', filename='app.js') }}"></script>
 </body>
 </html>

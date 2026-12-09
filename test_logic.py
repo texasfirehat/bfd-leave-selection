@@ -7,6 +7,7 @@ from openpyxl import Workbook, load_workbook
 import logic as L
 
 D = dt.date
+P27 = (D(2027, 1, 1), D(2027, 12, 31))
 
 
 class Rotation(unittest.TestCase):
@@ -27,7 +28,7 @@ class Rotation(unittest.TestCase):
 
 
 class SVBlocks(unittest.TestCase):
-    Y = 2027
+    Y = P27
 
     def first_b(self):
         d = D(2027, 1, 1)
@@ -69,7 +70,7 @@ class Assign(unittest.TestCase):
         members = {f"{i:04d}": mk(f"{i:04d}", "A", "Firefighter", f"20{10 + i:02d}-01-01") for i in range(1, 8)}
         sv = {b: [blk, alt, alt2] for b in members}
         # the two most junior also want alt as 1st; make the 7th's every choice full
-        res = L.assign(members, sv, {}, 2027)
+        res = L.assign(members, sv, {}, P27)
         got = {a["badge"]: a["choice"] for a in res.awards}
         self.assertEqual([got[f"{i:04d}"] for i in range(1, 6)], [1] * 5)
         self.assertEqual(got["0006"], 2)
@@ -78,7 +79,7 @@ class Assign(unittest.TestCase):
 
         members.update({f"{i:04d}": mk(f"{i:04d}", "A", "Firefighter", f"2030-01-{i - 10:02d}") for i in range(11, 21)})
         sv = {b: [blk, alt, alt2] for b in members}
-        res = L.assign(members, sv, {}, 2027)
+        res = L.assign(members, sv, {}, P27)
         self.assertEqual(len(res.sv_review), 2)          # 17 people, 15 slots
         self.assertEqual({x["badge"] for x in res.sv_review}, {"0019", "0020"})
 
@@ -97,7 +98,7 @@ class Assign(unittest.TestCase):
             "0007": mk("0007", "C", "Firefighter", "1991-01-01"),
         }
         pto = {b: [{"date": day, "code": "V"}] for b in members}
-        res = L.assign(members, {}, pto, 2027)
+        res = L.assign(members, {}, pto, P27)
         order = [a["badge"] for a in res.awards]
         self.assertEqual(order, ["0005", "0004", "0003", "0002", "0001"])
         self.assertEqual({x["badge"] for x in res.pto_denied}, {"0006", "0007"})
@@ -108,7 +109,7 @@ class Assign(unittest.TestCase):
             d += dt.timedelta(days=1)
         m = {"0001": mk("0001", "B", "Captain", "2000-01-01")}
         blk = [d.isoformat(), (d + dt.timedelta(1)).isoformat()]
-        res = L.assign(m, {"0001": [blk, blk, blk]}, {"0001": [{"date": blk[0], "code": "H"}]}, 2027)
+        res = L.assign(m, {"0001": [blk, blk, blk]}, {"0001": [{"date": blk[0], "code": "H"}]}, P27)
         self.assertEqual(res.pto_denied[0]["reason"], "Already awarded SV that day")
 
 
@@ -143,12 +144,44 @@ class Workbook_(unittest.TestCase):
     def test_calendar_layout(self):
         m = {"0001": mk("0001", "B", "Captain", "2000-01-01", last="Smith")}
         res = L.Result(awards=[{"badge": "0001", "date": "2027-01-05", "code": "SV", "source": "SV", "choice": 1}])
-        wb = load_workbook(BytesIO(L.calendar_workbook(m, res, 2027, {"0001"})))
+        wb = load_workbook(BytesIO(L.calendar_workbook(m, res, P27, {"0001"})))
         ws = wb["Leave Calendar"]
         self.assertEqual(ws.max_row, 366)
         self.assertEqual(ws["A6"].value.date(), D(2027, 1, 5))
         self.assertEqual(ws["B6"].value, "Smith, F. SV")
         self.assertIn("Chief Review - SV", wb.sheetnames)
+
+
+class Period(unittest.TestCase):
+    FY = (D(2026, 10, 1), D(2027, 9, 30))
+
+    def test_bounds_and_label(self):
+        self.assertEqual(L.period_label(P27), "2027")
+        self.assertEqual(L.period_label(self.FY), "10/01/2026 – 09/30/2027")
+        d = D(2027, 10, 1)
+        while L.battalion_on(d) != "B":
+            d += dt.timedelta(days=1)
+        self.assertIn("outside the selection period (10/01/2026 – 09/30/2027)", L.check_day(d, "B", self.FY))
+        d = D(2026, 10, 1)
+        while L.battalion_on(d) != "B":
+            d += dt.timedelta(days=1)
+        self.assertIsNone(L.check_day(d, "B", self.FY))
+
+    def test_sv_must_fit_inside(self):
+        # a 4-shift block whose last two shifts fall after the end date is rejected
+        end = D(2027, 9, 30)
+        d = end - dt.timedelta(days=3)
+        while not (L.battalion_on(d) == "A" and L.next_shift(d) == d + dt.timedelta(days=1)):
+            d -= dt.timedelta(days=1)
+        four = [d, d + dt.timedelta(1), d + dt.timedelta(6), d + dt.timedelta(7)]
+        self.assertIn("outside the selection period", L.check_sv_block(four, "A", self.FY))
+
+    def test_calendar_spans_period(self):
+        wb = load_workbook(BytesIO(L.calendar_workbook({}, L.Result(), self.FY, set())))
+        ws = wb["Leave Calendar"]
+        self.assertEqual(ws["A2"].value.date(), D(2026, 10, 1))
+        self.assertEqual(ws.cell(row=ws.max_row, column=1).value.date(), D(2027, 9, 30))
+        self.assertEqual(ws.max_row, 366)
 
 
 if __name__ == "__main__":

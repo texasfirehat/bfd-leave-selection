@@ -6,17 +6,28 @@
   "use strict";
   const R = window.BFDRules;
   const KEY = "bfd-leave-demo-v1";
+  const defaultYear = (window.BFD_CONFIG && window.BFD_CONFIG.defaultYear) || 2027;
   const blank = () => ({
-    settings: { year: (window.BFD_CONFIG && window.BFD_CONFIG.defaultYear) || 2027, locked: false, published: false, lastRun: "" },
+    settings: { periodStart: `${defaultYear}-01-01`, periodEnd: `${defaultYear}-12-31`, locked: false, published: false, lastRun: "" },
     members: {}, submissions: {}, results: null,
   });
-  const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || blank(); } catch { return blank(); } };
+  const load = () => {
+    let db;
+    try { db = JSON.parse(localStorage.getItem(KEY)) || blank(); } catch { db = blank(); }
+    const st = db.settings;
+    if (!st.periodStart) {  // demo data saved before the selection period had start/end dates
+      const y = st.year || defaultYear;
+      st.periodStart = `${y}-01-01`; st.periodEnd = `${y}-12-31`; delete st.year;
+    }
+    return db;
+  };
+  const periodOf = (st) => ({ start: st.periodStart, end: st.periodEnd });
   const save = (db) => localStorage.setItem(KEY, JSON.stringify(db));
   const wait = (v) => Promise.resolve(v);
 
   const LocalStore = {
     mode: "local",
-    async info() { const db = load(); return { ...db.settings, rosterCount: Object.keys(db.members).length }; },
+    async info() { const db = load(); return { ...db.settings, period: periodOf(db.settings), rosterCount: Object.keys(db.members).length }; },
     async lookup(badge) {
       const m = load().members[badge];
       return wait(m ? `${m.first} ${m.last}`.trim() : null);
@@ -24,13 +35,13 @@
     async loadMember(badge) {
       const db = load(), m = db.members[badge];
       if (!m) return null;
-      return { member: m, year: db.settings.year, locked: db.settings.locked, submission: db.submissions[badge] || null };
+      return { member: m, period: periodOf(db.settings), locked: db.settings.locked, submission: db.submissions[badge] || null };
     },
     async submit(badge, sv, pto) {
       const db = load(), m = db.members[badge];
       if (!m) return { ok: false, errors: ["Unknown badge number."] };
       if (db.settings.locked) return { ok: false, errors: ["Selections are closed."] };
-      const errors = R.checkSubmission(m, sv, pto, db.settings.year);
+      const errors = R.checkSubmission(m, sv, pto, periodOf(db.settings));
       if (errors.length) return { ok: false, errors };
       const submittedAt = new Date().toISOString();
       db.submissions[badge] = { sv: sv.map((b) => [...b].sort()), pto: [...pto].sort((a, b) => a.date.localeCompare(b.date)), submittedAt };
@@ -59,6 +70,7 @@
       save(db);
     },
     async setSetting(k, v) { const db = load(); db.settings[k] = v; save(db); },
+    async setPeriod(start, end) { const db = load(); db.settings.periodStart = start; db.settings.periodEnd = end; save(db); },
     async addSubmissions(map) {
       const db = load();
       Object.assign(db.submissions, map);
