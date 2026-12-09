@@ -96,4 +96,16 @@ t("declining SV", () => {
   assert.deepStrictEqual(r.svReview, []);
   assert.deepStrictEqual(r.awards.map((a) => [a.source, a.date]), [["PTO", pd]]);
 });
+t("blocked slots", () => {
+  const d = firstDay1("C", "2027-02-01"), blk = [d, add(d, 1)], alt = [add(d, 6), add(d, 7)];
+  const members = {};
+  for (let i = 1; i <= 5; i++) { const b = String(i).padStart(4, "0"); members[b] = mk(b, "C", "Firefighter", `20${10 + i}-01-01`); }
+  const subs = Object.fromEntries(Object.keys(members).map((b) => [b, { sv: [blk, alt, alt], pto: [] }]));
+  const r = R.assign(members, subs, P27, { [d]: { slots: 2, note: "Training" } });
+  assert.deepStrictEqual(Object.keys(members).map((b) => r.awards.find((a) => a.badge === b).choice), [1, 1, 1, 2, 2]);
+  const full = { [d]: { slots: 5, note: "Inspection" } };
+  assert.match(R.checkSubmission(members["0001"], [], [{ date: d, code: "V" }], P27, true, full)[0], /blocked.*Inspection/);
+  const r2 = R.assign({ "0001": members["0001"] }, { "0001": { sv: [], svDeclined: true, pto: [{ date: d, code: "V" }] } }, P27, full);
+  assert.strictEqual(r2.ptoDenied[0].reason, "Day blocked by admin (Inspection)");
+});
 console.log(`\n${n} passed`);

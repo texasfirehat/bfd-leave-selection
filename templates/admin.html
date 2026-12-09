@@ -85,6 +85,46 @@
   </section>
 </div>
 
+<section class="card" id="blocked">
+  <h2>Blocked slots <span class="pill">{{ blocks|length }} day{{ '' if blocks|length == 1 else 's' }}</span></h2>
+  <p class="muted">Take leave slots out of play on specific days, such as training or minimum-staffing days. Each day has {{ max_slots }} slots; blocking all {{ max_slots }} means no one can pick that day. Use “Through” to block a range of days at once. Blocking a day again replaces its earlier block.</p>
+  {% for cat, msg in get_flashed_messages(with_categories=true) if cat.startswith('blk-') %}<div class="alert alert-{{ cat[4:] }}">{{ msg }}</div>{% endfor %}
+  <form method="post" action="{{ url_for('admin_blocked') }}" class="row block-form">
+    <input type="hidden" name="action" value="add">
+    <label class="label-inline" for="blk-start">Date</label>
+    <input class="input" type="date" id="blk-start" name="start" min="{{ period[0].isoformat() }}" max="{{ period[1].isoformat() }}" required>
+    <label class="label-inline" for="blk-end">Through <span class="muted small">(optional)</span></label>
+    <input class="input" type="date" id="blk-end" name="end" min="{{ period[0].isoformat() }}" max="{{ period[1].isoformat() }}">
+    <label class="label-inline" for="blk-slots">Slots</label>
+    <select class="input" id="blk-slots" name="slots">
+      {% for n in range(1, max_slots + 1) %}<option value="{{ n }}" {{ 'selected' if n == max_slots }}>{{ 'All %d (no leave)'|format(n) if n == max_slots else n }}</option>{% endfor %}
+    </select>
+    <input class="input blk-note" name="note" maxlength="80" placeholder="Note (optional), e.g. Training">
+    <button class="btn btn-primary">Block</button>
+  </form>
+  {% if blocks %}
+  <div class="table-wrap">
+  <table class="table">
+    <thead><tr><th>Date</th><th>On duty</th><th>Blocked</th><th>Open</th><th>Note</th><th></th></tr></thead>
+    <tbody>
+    {% for b in blocks %}
+      <tr>
+        <td>{{ b.date[5:7] }}/{{ b.date[8:10] }}/{{ b.date[:4] }}{% if b.outside %} <span class="pill pill-err">outside period</span>{% endif %}</td>
+        <td>{{ b.battalion }}-Battalion</td>
+        <td>{% if b.slots >= max_slots %}<span class="pill pill-err">All {{ max_slots }}</span>{% else %}{{ b.slots }}{% endif %}</td>
+        <td>{{ max_slots - b.slots }}</td>
+        <td>{{ b.note }}</td>
+        <td><form method="post" action="{{ url_for('admin_blocked') }}"><input type="hidden" name="action" value="remove"><input type="hidden" name="date" value="{{ b.date }}"><button class="btn-link">Remove</button></form></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  <p class="muted">No slots are blocked.</p>
+  {% endif %}
+</section>
+
 <section class="card" id="declined">
   <h2>Declined SV <span class="pill {{ 'pill-err' if declined else '' }}">{{ declined|length }}</span></h2>
   {% if declined %}

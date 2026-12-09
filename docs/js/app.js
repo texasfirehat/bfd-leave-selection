@@ -98,6 +98,17 @@
     return p.start === `${y}-01-01` && p.end === `${y}-12-31` ? `in ${y}` : `between ${fmtShort(p.start)} and ${fmtShort(p.end)}`;
   };
 
+  // ---- Blocked slots (S.blocked = {iso: {slots, note}}) ----
+  const SLOTS = 5;
+  const openSlotsOn = (S, iso) => Math.max(0, SLOTS - ((S.blocked[iso] && S.blocked[iso].slots) || 0));
+  const blockNote = (S, iso) => (S.blocked[iso] && S.blocked[iso].note) || "";
+  const blockedError = (S, iso) => (openSlotsOn(S, iso) === 0
+    ? `${fmt(iso)} is blocked: no leave is available that day${blockNote(S, iso) ? ` (${blockNote(S, iso)})` : ""}.` : null);
+  const limitedNote = (S, iso) => {
+    const n = openSlotsOn(S, iso);
+    return n > 0 && n < SLOTS ? ` Only ${n} of ${SLOTS} leave slots are open that day${blockNote(S, iso) ? ` (${blockNote(S, iso)})` : ""}.` : "";
+  };
+
   // ---- Month calendar ----
   function calendarHtml(S, selected, others, legendOther) {
     const [y, mo] = S.calMonth.split("-").map(Number);
@@ -106,14 +117,17 @@
     const name = new Date(Date.UTC(y, mo - 1, 1)).toLocaleString("en-US", { month: "long", timeZone: "UTC" });
     const firstM = monthKey(S.period.start), lastM = monthKey(S.period.end);
     let cells = DOW.map((d) => `<div class="cal-dow">${d.slice(0, 2)}</div>`).join("") + "<div></div>".repeat(startDow);
-    let anyOut = false;
+    let anyOut = false, anyBlocked = false, anyLimited = false;
     for (let d = 1; d <= days; d++) {
       const iso = `${S.calMonth}-${String(d).padStart(2, "0")}`;
-      const b = battOn(iso), out = !inPeriod(S, iso);
-      anyOut = anyOut || out;
+      const b = battOn(iso), out = !inPeriod(S, iso), open = out ? SLOTS : openSlotsOn(S, iso);
+      anyOut = anyOut || out; anyBlocked = anyBlocked || open === 0; anyLimited = anyLimited || (open > 0 && open < SLOTS);
       const cls = ["cal-day", out ? "out" : b === S.m.battalion ? "mine" : "",
+        open === 0 ? "blocked" : open < SLOTS ? "limited" : "",
         selected.includes(iso) ? "sel" : others.includes(iso) ? "other" : ""].join(" ");
-      const title = out ? `${fmt(iso)} · outside the selection period` : `${fmt(iso)} · ${b}-Battalion`;
+      const why = open === 0 ? " · blocked: no leave" : open < SLOTS ? ` · ${open} of ${SLOTS} leave slots open` : "";
+      const title = out ? `${fmt(iso)} · outside the selection period`
+        : `${fmt(iso)} · ${b}-Battalion${why}${blockNote(S, iso) ? ` (${esc(blockNote(S, iso))})` : ""}`;
       cells += `<button type="button" class="${cls}" data-day="${iso}" title="${title}">${d}<small>${b}</small></button>`;
     }
     return `<div class="cal">
@@ -125,7 +139,9 @@
       <div class="cal-legend"><span><i style="background:#fff;border:1px solid var(--brand-blue)"></i>Your shift (${S.m.battalion})</span>
         <span><i style="background:var(--brand-red)"></i>Selected</span>
         ${legendOther ? `<span><i style="background:#fdf3cf;border:1px solid var(--brand-yellow)"></i>${legendOther}</span>` : ""}
-        ${anyOut ? `<span><i class="lg-out"></i>Outside selection period</span>` : ""}</div>
+        ${anyOut ? `<span><i class="lg-out"></i>Outside selection period</span>` : ""}
+        ${anyBlocked ? `<span><i class="lg-blocked"></i>Blocked: no leave</span>` : ""}
+        ${anyLimited ? `<span><i class="lg-limited"></i>Fewer leave slots</span>` : ""}</div>
     </div>`;
   }
 
@@ -243,6 +259,8 @@
     const cur = S.sv[i];
     const err = R.checkDay(iso, S.m.battalion, S.period);
     if (err) return fail(S, err);
+    const be = blockedError(S, iso);
+    if (be) return fail(S, be);
     if (cur.includes(iso)) return fail(S, `${fmt(iso)} is already in this choice.`);
     if (cur.length >= 4) return fail(S, "Seniority vacation is at most 4 shifts.");
     if (cur.length) {
@@ -259,7 +277,7 @@
     }
     cur.push(iso); cur.sort();
     S.calMonth = iso.slice(0, 7);
-    S.msg = { kind: "ok", text: `Added ${fmt(iso)}.` };
+    S.msg = { kind: "ok", text: `Added ${fmt(iso)}.${limitedNote(S, iso)}` };
     render(S);
   }
   function bindSv(S, i, root) {
@@ -314,9 +332,12 @@
     S.pending = null;
     const err = R.checkDay(iso, S.m.battalion, S.period);
     if (err) return fail(S, err);
+    const be = blockedError(S, iso);
+    if (be) return fail(S, be);
     if (S.pto.some((p) => p.date === iso)) return fail(S, `${fmt(iso)} is already on your PTO list.`);
     S.pending = iso;
     S.calMonth = iso.slice(0, 7);
+    if (limitedNote(S, iso)) S.msg = { kind: "ok", text: limitedNote(S, iso).trim() };
     if (S.sv.flat().includes(iso)) S.msg = { kind: "ok", text: `Note: ${fmt(iso)} is also in one of your SV choices. If that SV choice is awarded, this PTO day will be denied.` };
     render(S);
   }
@@ -431,7 +452,7 @@
   async function startSelection(badge) {
     const d = await Store.loadMember(badge);
     if (!d) { $("#flow").innerHTML = alertBox("error", `Could not load badge ${esc(badge)}.`); return; }
-    const S = { m: d.member, period: d.period, locked: d.locked, sv: [[], [], []], pto: [], step: 0, calMonth: monthKey(d.period.start) };
+    const S = { m: d.member, period: d.period, blocked: d.blocked || {}, locked: d.locked, sv: [[], [], []], pto: [], step: 0, calMonth: monthKey(d.period.start) };
     if (d.submission) {
       Object.assign(S, { sv: d.submission.sv, pto: d.submission.pto, submittedAt: d.submission.submittedAt, step: 4 });
       S.svDeclined = !!d.submission.svDeclined; if (S.svDeclined) S.sv = [[], [], []];
@@ -496,7 +517,7 @@
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   }
   let flash = null;
-  const setFlash = (kind, text) => { flash = { kind, text }; };
+  const setFlash = (kind, text, where = "top") => { flash = { kind, text, where }; };
 
   function adminLogin() {
     main.innerHTML = `<section class="hero"><h1>Administrator sign in</h1>
@@ -519,12 +540,13 @@
     $("#brand-year").textContent = R.periodLabel(period);
     const members = Object.values(db.members).sort(R.bySeniority);
     const submitted = members.filter((m) => db.submissions[m.badge]).length;
+    const blocks = Object.entries(db.blocked || {}).sort(([a], [b]) => a.localeCompare(b));
     const declined = members.filter((m) => db.submissions[m.badge] && db.submissions[m.badge].svDeclined);
     const res = db.results;
     const f = flash; flash = null;
     const demo = Store.mode === "local";
     main.innerHTML = `
-      ${f ? alertBox(f.kind, esc(f.text)) : ""}
+      ${f && f.where === "top" ? alertBox(f.kind, esc(f.text)) : ""}
       <section class="hero hero-row"><h1>Administration</h1><button class="btn btn-ghost" id="signout">Sign out</button></section>
       <div class="stats">
         <div class="stat"><span class="stat-num">${members.length}</span><span class="stat-label">Members on roster</span></div>
@@ -565,6 +587,25 @@
               <button class="btn ${st.published ? "" : "btn-primary"}" id="publish">${st.published ? "Hide results" : "Post results to members"}</button></div>`
             : `<p class="muted">Available after sort and assign has run.</p>`}</section>
       </div>
+      <section class="card" id="blocked"><h2>Blocked slots <span class="pill">${blocks.length} day${blocks.length === 1 ? "" : "s"}</span></h2>
+        <p class="muted">Take leave slots out of play on specific days, such as training or minimum-staffing days. Each day has ${R.MAX_PER_DAY} slots; blocking all ${R.MAX_PER_DAY} means no one can pick that day. Use “Through” to block a range of days at once. Blocking a day again replaces its earlier block.</p>
+        <div class="row block-form">
+          <label class="label-inline" for="blk-start">Date</label>
+          <input class="input" type="date" id="blk-start" min="${period.start}" max="${period.end}">
+          <label class="label-inline" for="blk-end">Through <span class="muted small">(optional)</span></label>
+          <input class="input" type="date" id="blk-end" min="${period.start}" max="${period.end}">
+          <label class="label-inline" for="blk-slots">Slots</label>
+          <select class="input" id="blk-slots">${Array.from({ length: R.MAX_PER_DAY }, (_, k) => k + 1).map((n) =>
+            `<option value="${n}" ${n === R.MAX_PER_DAY ? "selected" : ""}>${n === R.MAX_PER_DAY ? `All ${n} (no leave)` : n}</option>`).join("")}</select>
+          <input class="input blk-note" id="blk-note" maxlength="80" placeholder="Note (optional), e.g. Training">
+          <button class="btn btn-primary" id="blk-add">Block</button>
+        </div>
+        ${f && f.where === "blocked" ? alertBox(f.kind, esc(f.text)) : ""}
+        ${blocks.length ? `<div class="table-wrap"><table class="table"><thead><tr><th>Date</th><th>On duty</th><th>Blocked</th><th>Open</th><th>Note</th><th></th></tr></thead><tbody>
+          ${blocks.map(([d, b]) => `<tr><td>${fmtShort(d)}${d < period.start || d > period.end ? ' <span class="pill pill-err">outside period</span>' : ""}</td>
+            <td>${battOn(d)}-Battalion</td><td>${b.slots >= R.MAX_PER_DAY ? `<span class="pill pill-err">All ${R.MAX_PER_DAY}</span>` : b.slots}</td>
+            <td>${R.MAX_PER_DAY - b.slots}</td><td>${esc(b.note)}</td><td><button class="btn-link" data-unblock="${d}">Remove</button></td></tr>`).join("")}
+          </tbody></table></div>` : `<p class="muted">No slots are blocked.</p>`}</section>
       <section class="card" id="declined"><h2>Declined SV <span class="pill ${declined.length ? "pill-err" : ""}">${declined.length}</span></h2>
         ${declined.length ? `<p class="muted">These members chose not to take seniority vacation. They are left out of the SV round and are not sent to chief review; any single PTO they asked for is still processed.</p>
           <div class="table-wrap"><table class="table"><thead><tr><th>Name</th><th>Badge</th><th>Batt.</th><th>Rank</th><th>Hire date</th><th>Declined on</th></tr></thead><tbody>
@@ -631,7 +672,7 @@
     $("#run").onclick = async () => {
       if (!confirm("Run sort and assign now? Selections will be closed.")) return;
       const subs = Object.fromEntries(Object.entries(db.submissions).filter(([b]) => db.members[b]));
-      const r = R.assign(db.members, subs, period);
+      const r = R.assign(db.members, subs, period, db.blocked);
       await Store.saveResults(r);
       setFlash("ok", `Sort and assign complete: ${r.awards.length} leave days awarded, ${r.svReview.length} members need chief review, ${r.ptoDenied.length} PTO days denied. Selections are now closed.`);
       again();
@@ -639,12 +680,34 @@
     if (res) {
       $("#calendar").onclick = async () => {
         const wb = R.buildCalendar(await loadExcel(), db.members, res, period, new Set(Object.keys(db.submissions)),
-          Object.fromEntries(Object.entries(db.submissions).filter(([, x]) => x.svDeclined).map(([b, x]) => [b, x.submittedAt])));
+          Object.fromEntries(Object.entries(db.submissions).filter(([, x]) => x.svDeclined).map(([b, x]) => [b, x.submittedAt])), db.blocked);
         const label = R.periodLabel(period);
         download(wb, `BFD_Leave_Calendar_${/^\d{4}$/.test(label) ? label : `${period.start}_to_${period.end}`}.xlsx`);
       };
       $("#publish").onclick = async () => { await Store.setSetting("published", !st.published); setFlash("ok", st.published ? "Results hidden from members." : "Results are visible to members."); again(); };
     }
+    const rerunHint = () => (st.lastRun ? " Run sort and assign again to apply this to the results." : "");
+    const toBlocked = async () => { await pageAdmin(); const el = $("#blocked"); if (el) el.scrollIntoView(); };
+    $("#blk-add").onclick = async () => {
+      const start = $("#blk-start").value, end = $("#blk-end").value || start, slots = Number($("#blk-slots").value);
+      const note = $("#blk-note").value.trim().slice(0, 80);
+      if (!start) setFlash("error", "Enter a date and the number of slots to block.", "blocked");
+      else if (end < start) setFlash("error", "The 'through' date must be on or after the first date.", "blocked");
+      else if (start < period.start || end > period.end) setFlash("error", `Blocked dates must fall inside the selection period (${fmtShort(period.start)} – ${fmtShort(period.end)}).`, "blocked");
+      else {
+        const days = []; for (let d = start; d <= end; d = addDays(d, 1)) days.push(d);
+        await Store.blockDays(days, slots, note);
+        const what = slots === R.MAX_PER_DAY ? "all" : `${slots} of ${R.MAX_PER_DAY}`;
+        const when = start === end ? fmt(start) : `${fmt(start)} through ${fmt(end)} (${days.length} days)`;
+        setFlash("ok", `Blocked ${what} leave slots on ${when}.` + rerunHint(), "blocked");
+      }
+      toBlocked();
+    };
+    $$("[data-unblock]").forEach((b) => b.onclick = async () => {
+      await Store.unblockDay(b.dataset.unblock);
+      setFlash("ok", `Block removed for ${fmt(b.dataset.unblock)}.` + rerunHint(), "blocked");
+      toBlocked();
+    });
     $("#clear").onclick = async () => {
       if ($("#confirm-clear").value !== "CLEAR") { setFlash("error", "Type CLEAR to confirm deleting all selections."); return again(); }
       await Store.clearSelections(); setFlash("ok", "All selections and results deleted."); again();

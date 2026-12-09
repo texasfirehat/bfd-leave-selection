@@ -67,14 +67,22 @@
     return null;
   }
 
+  // ---- Blocked slots: admins take 1-5 of a day's slots out of play. blocked = {iso: {slots, note}} ----
+  const openSlots = (iso, blocked, cap = MAX_PER_DAY) => Math.max(0, cap - ((blocked && blocked[iso] && blocked[iso].slots) || 0));
+  function blockedMsg(iso, blocked) {
+    if (openSlots(iso, blocked) > 0) return null;
+    const note = blocked[iso].note;
+    return `${fmt(iso)} is blocked: no leave is available that day${note ? ` (${note})` : ""}.`;
+  }
+
   /* A member either makes three SV choices or declines SV (and then makes none). */
-  function checkSubmission(member, sv, pto, period, svDeclined = false) {
+  function checkSubmission(member, sv, pto, period, svDeclined = false, blocked = {}) {
     const errors = [];
     if (svDeclined) { if (sv && sv.length) errors.push("Seniority vacation was declined, so no SV choices can be entered."); }
     else if (!Array.isArray(sv) || sv.length !== 3) errors.push("Three seniority vacation choices are required.");
     const keys = [];
     (sv || []).forEach((block, i) => {
-      const e = checkSvBlock(block, member.battalion, period);
+      const e = checkSvBlock(block, member.battalion, period) || [...block].sort().map((d) => blockedMsg(d, blocked)).find(Boolean);
       if (e) errors.push(`SV choice ${i + 1}: ${e}`);
       keys.push([...block].sort().join());
     });
@@ -84,7 +92,7 @@
       if (p.code !== "V" && p.code !== "H") errors.push(`PTO on ${p.date} must be coded V or H.`);
       if (seen.has(p.date)) errors.push(`PTO on ${fmt(p.date)} was entered twice.`);
       seen.add(p.date);
-      const e = checkDay(p.date, member.battalion, period);
+      const e = checkDay(p.date, member.battalion, period) || blockedMsg(p.date, blocked);
       if (e) errors.push(`PTO: ${e}`);
     }
     return errors;
@@ -109,9 +117,10 @@
 
   // ---- Sort and assign ----
   /* members: {badge: member}; subs: {badge: {sv: [[iso..] x3], pto: [{date, code}]}} */
-  function assign(members, subs, period, cap = MAX_PER_DAY) {
+  function assign(members, subs, period, blocked = {}, cap = MAX_PER_DAY) {
     const res = { awards: [], svReview: [], ptoDenied: [] };
     const taken = {}, hasLeave = {};
+    const isFull = (d) => (taken[d] || []).length >= openSlots(d, blocked, cap);
     const grant = (badge, date, code, source, choice) => {
       (taken[date] = taken[date] || []).push(badge);
       (hasLeave[badge] = hasLeave[badge] || new Set()).add(date);
@@ -129,7 +138,9 @@
         const days = [...block].sort();
         const err = checkSvBlock(days, m.battalion, period);
         if (err) { notes.push(`Choice ${i + 1} no longer valid: ${err}`); return; }
-        const full = days.filter((d) => (taken[d] || []).length >= cap);
+        const shut = days.filter((d) => openSlots(d, blocked, cap) === 0);
+        if (shut.length) { notes.push(`Choice ${i + 1} blocked on ${shut.map(fmt).join(", ")}`); return; }
+        const full = days.filter(isFull);
         if (full.length) { notes.push(`Choice ${i + 1} full on ${full.map(fmt).join(", ")}`); return; }
         days.forEach((d) => grant(m.badge, d, "SV", "SV", i + 1));
         done = true;
@@ -142,7 +153,14 @@
       for (const p of [...(subs[m.badge].pto || [])].sort((a, b) => cmp(a.date, b.date))) {
         let reason = checkDay(p.date, m.battalion, period);
         if (!reason && hasLeave[m.badge] && hasLeave[m.badge].has(p.date)) reason = "Already awarded SV that day";
-        if (!reason && (taken[p.date] || []).length >= cap) reason = `Day full (${cap} on leave)`;
+        if (!reason && openSlots(p.date, blocked, cap) === 0) {
+          const note = blocked[p.date].note;
+          reason = `Day blocked by admin${note ? ` (${note})` : ""}`;
+        }
+        if (!reason && isFull(p.date)) {
+          const n = openSlots(p.date, blocked, cap);
+          reason = n === cap ? `Day full (${n} on leave)` : `Day full (${n} on leave; ${cap - n} slot(s) blocked)`;
+        }
         if (reason) res.ptoDenied.push({ badge: m.badge, date: p.date, code: p.code, reason });
         else grant(m.badge, p.date, p.code, "PTO");
       }
@@ -242,7 +260,7 @@
   }
 
   /* declined: {badge: ISO time the member submitted, declining SV} */
-  function buildCalendar(ExcelJS, members, res, period, submitted, declined = {}) {
+  function buildCalendar(ExcelJS, members, res, period, submitted, declined = {}, blocked = {}) {
     const wb = new ExcelJS.Workbook();
     const byDay = {};
     res.awards.forEach((a) => (byDay[a.date] = byDay[a.date] || []).push(a));
@@ -251,6 +269,9 @@
     for (let d = period.start; d <= period.end; d = addDays(d, 1)) {
       const leaves = (byDay[d] || []).slice(0, MAX_PER_DAY).map((a) => `${shortName(members[a.badge])} ${a.code}`);
       while (leaves.length < 5) leaves.push(null);
+      // Blocked slots fill the leave columns from the right: "BLOCKED" (+ note).
+      const blk = blocked[d], nblk = blk ? Math.min(blk.slots, MAX_PER_DAY) : 0;
+      for (let k = 0; k < nblk; k++) leaves[4 - k] = `BLOCKED${blk.note ? ` – ${blk.note}` : ""}`;
       rows.push([xDate(d), ...leaves, `${battOn(d)}-Battalion`]);
     }
     const ws = sheet(wb, "Leave Calendar", ["Date", "Leave 1", "Leave 2", "Leave 3", "Leave 4", "Leave 5", "On Duty"],
@@ -261,6 +282,10 @@
       row.eachCell({ includeEmpty: true }, (cell) => {
         cell.border = { bottom: { style: "thin", color: { argb: "FFD0D0D0" } } };
         if (b === "B") cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: LIGHT } };
+        if (String(cell.value || "").startsWith("BLOCKED")) {
+          cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF7F7F7F" } };
+          cell.font = { name: "Calibri", size: 11, bold: true, color: { argb: "FFFFFFFF" } };
+        }
       });
     });
     ws.autoFilter = `A1:G${rows.length + 1}`;
@@ -334,7 +359,7 @@
 
   return {
     ANCHOR, MAX_PER_DAY, RANK_GROUP_NAMES, mod, dayNum, isoOf, addDays, battOn, isDay1, shiftIdx, nextShift, prevShift,
-    fmt, fmtShort, periodLabel, checkDay, checkSvBlock, checkSubmission, rankGroup, bySeniority, byPto, assign,
+    fmt, fmtShort, periodLabel, openSlots, blockedMsg, checkDay, checkSvBlock, checkSubmission, rankGroup, bySeniority, byPto, assign,
     parseRoster, buildCalendar, rosterTemplate, sampleRoster, randomSubmission, rng,
   };
 });

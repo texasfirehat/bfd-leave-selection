@@ -9,7 +9,7 @@
   const defaultYear = (window.BFD_CONFIG && window.BFD_CONFIG.defaultYear) || 2027;
   const blank = () => ({
     settings: { periodStart: `${defaultYear}-01-01`, periodEnd: `${defaultYear}-12-31`, locked: false, published: false, lastRun: "" },
-    members: {}, submissions: {}, results: null,
+    members: {}, submissions: {}, results: null, blocked: {},
   });
   const load = () => {
     let db;
@@ -19,6 +19,7 @@
       const y = st.year || defaultYear;
       st.periodStart = `${y}-01-01`; st.periodEnd = `${y}-12-31`; delete st.year;
     }
+    db.blocked = db.blocked || {};  // {iso: {slots, note}}
     return db;
   };
   const periodOf = (st) => ({ start: st.periodStart, end: st.periodEnd });
@@ -35,13 +36,13 @@
     async loadMember(badge) {
       const db = load(), m = db.members[badge];
       if (!m) return null;
-      return { member: m, period: periodOf(db.settings), locked: db.settings.locked, submission: db.submissions[badge] || null };
+      return { member: m, period: periodOf(db.settings), blocked: db.blocked, locked: db.settings.locked, submission: db.submissions[badge] || null };
     },
     async submit(badge, sv, pto, svDeclined = false) {
       const db = load(), m = db.members[badge];
       if (!m) return { ok: false, errors: ["Unknown badge number."] };
       if (db.settings.locked) return { ok: false, errors: ["Selections are closed."] };
-      const errors = R.checkSubmission(m, sv, pto, periodOf(db.settings), svDeclined);
+      const errors = R.checkSubmission(m, sv, pto, periodOf(db.settings), svDeclined, db.blocked);
       if (errors.length) return { ok: false, errors };
       const submittedAt = new Date().toISOString();
       db.submissions[badge] = { sv: svDeclined ? [] : sv.map((b) => [...b].sort()), svDeclined: !!svDeclined,
@@ -72,6 +73,8 @@
       save(db);
     },
     async setSetting(k, v) { const db = load(); db.settings[k] = v; save(db); },
+    async blockDays(dates, slots, note) { const db = load(); dates.forEach((d) => (db.blocked[d] = { slots, note })); save(db); },
+    async unblockDay(date) { const db = load(); delete db.blocked[date]; save(db); },
     async setPeriod(start, end) { const db = load(); db.settings.periodStart = start; db.settings.periodEnd = end; save(db); },
     async addSubmissions(map) {
       const db = load();

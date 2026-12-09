@@ -45,11 +45,15 @@ Follows the BFD Logo Reference Guide:
 
 1. Upload the roster (.xlsx: Name, Battalion, Badge, Rank, Hire Date, Rank Date).
 2. Set the selection period (first and last day leave can be taken, e.g. 01/01–12/31 or a fiscal year); members submit and can change their selections while it's open.
+   Optionally block leave slots on specific days (1–5 of the day's 5 slots, one day or a range, with a note).
+   Fully blocked days can't be picked; partly blocked days get fewer slots when leave is assigned.
+   Members may also decline SV; admins see who declined.
 3. **Sort and assign**: closes selections and awards leave (can be re-run).
 4. Download the calendar workbook and **Post results**; members check `/results`.
 
 Calendar workbook sheets: *Leave Calendar* (date in column A, five leave columns "Last, F. CODE",
-on-duty battalion in G), *Chief Review – SV*, *PTO Denied*, *Awards by Member*, *No Submission*.
+on-duty battalion in G), *Chief Review – SV*, *PTO Denied*, *Awards by Member*, *SV Declined*, *No Submission*.
+Blocked slots appear as "BLOCKED" in the leave columns.
 
 ## Tests
 

@@ -111,8 +111,25 @@ def check_sv_block(days: list[dt.date], battalion: str, period: Period) -> str |
     return None
 
 
+# --------------------------------------------------------------------------
+# Blocked slots: admins can take 1-5 of a day's leave slots out of play.
+# blocked maps ISO date -> {"slots": n, "note": "..."}.
+# --------------------------------------------------------------------------
+def open_slots(day: dt.date, blocked: dict | None, cap: int = MAX_PER_DAY) -> int:
+    b = (blocked or {}).get(day.isoformat())
+    return max(0, cap - (b["slots"] if b else 0))
+
+
+def blocked_msg(day: dt.date, blocked: dict | None) -> str | None:
+    """Error text when no leave at all can be taken on `day`."""
+    if open_slots(day, blocked) > 0:
+        return None
+    note = (blocked or {}).get(day.isoformat(), {}).get("note")
+    return f"{fmt(day)} is blocked: no leave is available that day" + (f" ({note})." if note else ".")
+
+
 def check_submission(member: dict, sv: list[list[str]], pto: list[dict], period: Period,
-                     sv_declined: bool = False) -> list[str]:
+                     sv_declined: bool = False, blocked: dict | None = None) -> list[str]:
     """A member either makes three SV choices or declines SV (and then makes none)."""
     errors: list[str] = []
     batt = member["battalion"]
@@ -128,7 +145,8 @@ def check_submission(member: dict, sv: list[list[str]], pto: list[dict], period:
         except ValueError:
             errors.append(f"SV choice {i} contains an invalid date.")
             continue
-        err = check_sv_block(days, batt, period)
+        err = check_sv_block(days, batt, period) or next(
+            (m for m in (blocked_msg(d, blocked) for d in sorted(days)) if m), None)
         if err:
             errors.append(f"SV choice {i}: {err}")
         blocks.append(tuple(sorted(days)))
@@ -146,7 +164,7 @@ def check_submission(member: dict, sv: list[list[str]], pto: list[dict], period:
         if d in seen:
             errors.append(f"PTO on {fmt(d)} was entered twice.")
         seen.add(d)
-        err = check_day(d, batt, period)
+        err = check_day(d, batt, period) or blocked_msg(d, blocked)
         if err:
             errors.append(f"PTO: {err}")
     return errors
@@ -297,12 +315,16 @@ def pto_key(m: dict):
 
 
 def assign(members: dict[str, dict], sv: dict[str, list[list[str]]],
-           pto: dict[str, list[dict]], period: Period, cap: int = MAX_PER_DAY) -> Result:
+           pto: dict[str, list[dict]], period: Period, cap: int = MAX_PER_DAY,
+           blocked: dict | None = None) -> Result:
     """members: badge -> member; sv: badge -> [choice1, choice2, choice3] (ISO dates);
-    pto: badge -> [{date, code}]."""
+    pto: badge -> [{date, code}]; blocked: ISO date -> {slots, note}."""
     res = Result()
     taken: dict[dt.date, list[str]] = {}
     has_leave: dict[str, set] = {}
+
+    def is_full(day):
+        return len(taken.get(day, [])) >= open_slots(day, blocked, cap)
 
     def grant(badge, day, code, source, choice=None):
         taken.setdefault(day, []).append(badge)
@@ -320,7 +342,11 @@ def assign(members: dict[str, dict], sv: dict[str, list[list[str]]],
             if err:
                 notes.append(f"Choice {i} no longer valid: {err}")
                 continue
-            full = [d for d in days if len(taken.get(d, [])) >= cap]
+            shut = [d for d in days if open_slots(d, blocked, cap) == 0]
+            if shut:
+                notes.append(f"Choice {i} blocked on " + ", ".join(fmt(d) for d in shut))
+                continue
+            full = [d for d in days if is_full(d)]
             if full:
                 notes.append(f"Choice {i} full on " + ", ".join(fmt(d) for d in full))
                 continue
@@ -341,8 +367,13 @@ def assign(members: dict[str, dict], sv: dict[str, list[list[str]]],
                 reason = err
             elif d in has_leave.get(b, set()):
                 reason = "Already awarded SV that day"
-            elif len(taken.get(d, [])) >= cap:
-                reason = f"Day full ({cap} on leave)"
+            elif open_slots(d, blocked, cap) == 0:
+                note = (blocked or {}).get(d.isoformat(), {}).get("note")
+                reason = "Day blocked by admin" + (f" ({note})" if note else "")
+            elif is_full(d):
+                n = open_slots(d, blocked, cap)
+                reason = (f"Day full ({n} on leave)" if n == cap
+                          else f"Day full ({n} on leave; {cap - n} slot(s) blocked)")
             else:
                 grant(b, d, p["code"], "PTO")
                 continue
@@ -390,7 +421,8 @@ def short_name(m: dict) -> str:
 
 
 def calendar_workbook(members: dict[str, dict], res: Result, period: Period,
-                      submitted: set[str], declined: dict[str, str] | None = None) -> bytes:
+                      submitted: set[str], declined: dict[str, str] | None = None,
+                      blocked: dict | None = None) -> bytes:
     """declined: badge -> when the member submitted (declining SV)."""
     wb = Workbook()
     ws = wb.active
@@ -414,11 +446,21 @@ def calendar_workbook(members: dict[str, dict], res: Result, period: Period,
         for j, a in enumerate(by_day.get(day.isoformat(), [])[:MAX_PER_DAY]):
             ws.cell(row=r, column=2 + j, value=f"{short_name(members[a['badge']])} {a['code']}")
         ws.cell(row=r, column=7, value=f"{batt}-Battalion")
+        # Blocked slots fill the leave columns from the right: "BLOCKED" (+ note).
+        blk = (blocked or {}).get(day.isoformat())
+        nblk = min(blk["slots"], MAX_PER_DAY) if blk else 0
+        label = "BLOCKED" + (f" – {blk['note']}" if blk and blk.get("note") else "")
+        for k in range(nblk):
+            ws.cell(row=r, column=6 - k, value=label)
         for col in range(1, 8):
             cell = ws.cell(row=r, column=col)
             cell.font = Font(name="Calibri", size=11)
             cell.border = Border(bottom=THIN)
             cell.fill = PatternFill("solid", fgColor=batt_fill[batt])
+        for k in range(nblk):
+            cell = ws.cell(row=r, column=6 - k)
+            cell.font = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
+            cell.fill = PatternFill("solid", fgColor="7F7F7F")
         r += 1
     ws.column_dimensions["A"].width = 17
     for col in "BCDEF":

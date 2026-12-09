@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS submissions (
 CREATE TABLE IF NOT EXISTS awards (
   badge TEXT, date TEXT, code TEXT, source TEXT, choice INTEGER);
 CREATE TABLE IF NOT EXISTS sv_review (badge TEXT, reason TEXT, choices TEXT);
+CREATE TABLE IF NOT EXISTS blocked (date TEXT PRIMARY KEY, slots INTEGER NOT NULL, note TEXT);
 CREATE TABLE IF NOT EXISTS pto_denied (badge TEXT, date TEXT, code TEXT, reason TEXT);
 """
 
@@ -80,6 +81,12 @@ def set_setting(key: str, value) -> None:
 
 def period() -> tuple:
     return (dt.date.fromisoformat(setting("period_start")), dt.date.fromisoformat(setting("period_end")))
+
+
+def blocked() -> dict:
+    """ISO date -> {"slots": n, "note": "..."} for every blocked day."""
+    return {r["date"]: {"slots": r["slots"], "note": r["note"] or ""}
+            for r in db().execute("SELECT * FROM blocked ORDER BY date")}
 
 
 def get_member(badge: str) -> dict | None:
@@ -134,6 +141,7 @@ def api_member(badge):
         member=m,
         period={"start": setting("period_start"), "end": setting("period_end")},
         locked=setting("locked") == "1",
+        blocked=blocked(),
         submission=(dict(sv=json.loads(sub["sv"]), pto=json.loads(sub["pto"]),
                          submitted_at=sub["submitted_at"], sv_declined=bool(sub["sv_declined"]))
                     if sub else None),
@@ -154,7 +162,7 @@ def api_submit():
     declined = bool(data.get("sv_declined"))
     if not isinstance(sv, list) or not isinstance(pto, list):
         return jsonify(ok=False, errors=["Malformed submission."]), 400
-    errors = logic.check_submission(m, sv, pto, period(), declined)
+    errors = logic.check_submission(m, sv, pto, period(), declined, blocked())
     if errors:
         return jsonify(ok=False, errors=errors), 400
     sv = [sorted(block) for block in sv]
@@ -222,8 +230,13 @@ def admin():
         "review": db().execute("SELECT COUNT(*) FROM sv_review").fetchone()[0],
         "denied": db().execute("SELECT COUNT(*) FROM pto_denied").fetchone()[0],
     }
+    p = period()
+    blocks = [{"date": d, "slots": b["slots"], "note": b["note"],
+               "battalion": logic.battalion_on(dt.date.fromisoformat(d)),
+               "outside": not (p[0].isoformat() <= d <= p[1].isoformat())}
+              for d, b in blocked().items()]
     return render_template(
-        "admin.html", members=members, declined=declined, submitted=sum(1 for m in members if m["submitted_at"]),
+        "admin.html", members=members, declined=declined, blocks=blocks, max_slots=logic.MAX_PER_DAY, submitted=sum(1 for m in members if m["submitted_at"]),
         orphans=orphans, locked=setting("locked") == "1",
         published=setting("published") == "1", last_run=setting("last_run"),
         counts=counts, default_password=ADMIN_PASSWORD == "changeme",
@@ -314,6 +327,47 @@ def admin_settings():
     return redirect(url_for("admin"))
 
 
+@app.post("/admin/blocked")
+@admin_required
+def admin_blocked():
+    """Add blocked slots for a date or a date range, or remove one day's block."""
+    form = request.form
+    if form.get("action") == "remove":
+        db().execute("DELETE FROM blocked WHERE date=?", (form.get("date", ""),))
+        db().commit()
+        flash(f"Block removed for {logic.fmt(dt.date.fromisoformat(form['date']))}." + rerun_hint(), "blk-ok")
+        return redirect(url_for("admin") + "#blocked")
+    try:
+        start = dt.date.fromisoformat(form.get("start", ""))
+        end = dt.date.fromisoformat(form["end"]) if form.get("end") else start
+        slots = int(form.get("slots", ""))
+    except (ValueError, KeyError):
+        flash("Enter a date and the number of slots to block.", "blk-error")
+        return redirect(url_for("admin") + "#blocked")
+    p = period()
+    if end < start:
+        flash("The 'through' date must be on or after the first date.", "blk-error")
+    elif not 1 <= slots <= logic.MAX_PER_DAY:
+        flash(f"Block between 1 and {logic.MAX_PER_DAY} slots.", "blk-error")
+    elif start < p[0] or end > p[1]:
+        flash("Blocked dates must fall inside the selection period "
+              f"({logic.fmt_short(p[0])} – {logic.fmt_short(p[1])}).", "blk-error")
+    else:
+        note = (form.get("note") or "").strip()[:80]
+        days = list(logic.period_days((start, end)))
+        db().executemany("INSERT OR REPLACE INTO blocked VALUES (?, ?, ?)",
+                         [(d.isoformat(), slots, note) for d in days])
+        db().commit()
+        what = "all" if slots == logic.MAX_PER_DAY else f"{slots} of {logic.MAX_PER_DAY}"
+        when = logic.fmt(start) if start == end else f"{logic.fmt(start)} through {logic.fmt(end)} ({len(days)} days)"
+        flash(f"Blocked {what} leave slots on {when}." + rerun_hint(), "blk-ok")
+    return redirect(url_for("admin") + "#blocked")
+
+
+def rerun_hint() -> str:
+    return (" Run sort and assign again to apply this to the results." if setting("last_run") else "")
+
+
 def load_inputs():
     members = all_members()
     sv, pto = {}, {}
@@ -332,7 +386,7 @@ def admin_run():
     if not members:
         flash("Upload a roster first.", "error")
         return redirect(url_for("admin"))
-    res = logic.assign(members, sv, pto, period())
+    res = logic.assign(members, sv, pto, period(), blocked=blocked())
     conn = db()
     for t in ("awards", "sv_review", "pto_denied"):
         conn.execute(f"DELETE FROM {t}")
@@ -372,7 +426,7 @@ def admin_calendar():
     submitted = {r["badge"] for r in rows}
     declined = {r["badge"]: r["submitted_at"] for r in rows if r["sv_declined"]}
     p = period()
-    data = logic.calendar_workbook(members, stored_result(), p, submitted, declined)
+    data = logic.calendar_workbook(members, stored_result(), p, submitted, declined, blocked())
     label = logic.period_label(p)
     name = label if label.isdigit() else f"{p[0].isoformat()}_to_{p[1].isoformat()}"
     return send_file(BytesIO(data), as_attachment=True,

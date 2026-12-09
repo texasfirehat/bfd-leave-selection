@@ -117,6 +117,17 @@
     return p.start === `${y}-01-01` && p.end === `${y}-12-31` ? `in ${y}` : `between ${fmtShort(p.start)} and ${fmtShort(p.end)}`;
   };
 
+  // ---- Blocked slots (S.blocked = {iso: {slots, note}}) ----
+  const SLOTS = 5;
+  const openSlotsOn = (S, iso) => Math.max(0, SLOTS - ((S.blocked[iso] && S.blocked[iso].slots) || 0));
+  const blockNote = (S, iso) => (S.blocked[iso] && S.blocked[iso].note) || "";
+  const blockedError = (S, iso) => (openSlotsOn(S, iso) === 0
+    ? `${fmt(iso)} is blocked: no leave is available that day${blockNote(S, iso) ? ` (${blockNote(S, iso)})` : ""}.` : null);
+  const limitedNote = (S, iso) => {
+    const n = openSlotsOn(S, iso);
+    return n > 0 && n < SLOTS ? ` Only ${n} of ${SLOTS} leave slots are open that day${blockNote(S, iso) ? ` (${blockNote(S, iso)})` : ""}.` : "";
+  };
+
   // ---- Month calendar ----
   function calendarHtml(S, selected, others, legendOther) {
     const [y, mo] = S.calMonth.split("-").map(Number);
@@ -125,14 +136,17 @@
     const name = new Date(Date.UTC(y, mo - 1, 1)).toLocaleString("en-US", { month: "long", timeZone: "UTC" });
     const firstM = monthKey(S.period.start), lastM = monthKey(S.period.end);
     let cells = DOW.map((d) => `<div class="cal-dow">${d.slice(0, 2)}</div>`).join("") + "<div></div>".repeat(startDow);
-    let anyOut = false;
+    let anyOut = false, anyBlocked = false, anyLimited = false;
     for (let d = 1; d <= days; d++) {
       const iso = `${S.calMonth}-${String(d).padStart(2, "0")}`;
-      const b = battOn(iso), out = !inPeriod(S, iso);
-      anyOut = anyOut || out;
+      const b = battOn(iso), out = !inPeriod(S, iso), open = out ? SLOTS : openSlotsOn(S, iso);
+      anyOut = anyOut || out; anyBlocked = anyBlocked || open === 0; anyLimited = anyLimited || (open > 0 && open < SLOTS);
       const cls = ["cal-day", out ? "out" : b === S.m.battalion ? "mine" : "",
+        open === 0 ? "blocked" : open < SLOTS ? "limited" : "",
         selected.includes(iso) ? "sel" : others.includes(iso) ? "other" : ""].join(" ");
-      const title = out ? `${fmt(iso)} · outside the selection period` : `${fmt(iso)} · ${b}-Battalion`;
+      const why = open === 0 ? " · blocked: no leave" : open < SLOTS ? ` · ${open} of ${SLOTS} leave slots open` : "";
+      const title = out ? `${fmt(iso)} · outside the selection period`
+        : `${fmt(iso)} · ${b}-Battalion${why}${blockNote(S, iso) ? ` (${esc(blockNote(S, iso))})` : ""}`;
       cells += `<button type="button" class="${cls}" data-day="${iso}" title="${title}">${d}<small>${b}</small></button>`;
     }
     return `<div class="cal">
@@ -144,7 +158,9 @@
       <div class="cal-legend"><span><i style="background:#fff;border:1px solid var(--brand-blue)"></i>Your shift (${S.m.battalion})</span>
         <span><i style="background:var(--brand-red)"></i>Selected</span>
         ${legendOther ? `<span><i style="background:#fdf3cf;border:1px solid var(--brand-yellow)"></i>${legendOther}</span>` : ""}
-        ${anyOut ? `<span><i class="lg-out"></i>Outside selection period</span>` : ""}</div>
+        ${anyOut ? `<span><i class="lg-out"></i>Outside selection period</span>` : ""}
+        ${anyBlocked ? `<span><i class="lg-blocked"></i>Blocked: no leave</span>` : ""}
+        ${anyLimited ? `<span><i class="lg-limited"></i>Fewer leave slots</span>` : ""}</div>
     </div>`;
   }
 
@@ -273,6 +289,8 @@
     const cur = S.sv[i];
     const err = checkDay(iso, S.m.battalion, S.period);
     if (err) return fail(S, err);
+    const be = blockedError(S, iso);
+    if (be) return fail(S, be);
     if (cur.includes(iso)) return fail(S, `${fmt(iso)} is already in this choice.`);
     if (cur.length >= 4) return fail(S, "Seniority vacation is at most 4 shifts.");
     if (cur.length) {
@@ -291,7 +309,7 @@
     }
     cur.push(iso); cur.sort();
     S.calMonth = iso.slice(0, 7);
-    S.msg = { kind: "ok", text: `Added ${fmt(iso)}.` };
+    S.msg = { kind: "ok", text: `Added ${fmt(iso)}.${limitedNote(S, iso)}` };
     render(S);
   }
   // A consecutive block lo..hi (shift indexes) can still become a valid SV if it fits
@@ -361,9 +379,12 @@
     S.pending = null;
     const err = checkDay(iso, S.m.battalion, S.period);
     if (err) return fail(S, err);
+    const be = blockedError(S, iso);
+    if (be) return fail(S, be);
     if (S.pto.some((p) => p.date === iso)) return fail(S, `${fmt(iso)} is already on your PTO list.`);
     S.pending = iso;
     S.calMonth = iso.slice(0, 7);
+    if (limitedNote(S, iso)) S.msg = { kind: "ok", text: limitedNote(S, iso).trim() };
     if (S.sv.flat().includes(iso)) S.msg = { kind: "ok", text: `Note: ${fmt(iso)} is also in one of your SV choices. If that SV choice is awarded, this PTO day will not be needed and will be denied.` };
     render(S);
   }
@@ -500,7 +521,7 @@
   async function startSelection(badge) {
     const { status, body } = await getJSON(`/api/member/${badge}`);
     if (status !== 200) { $("#flow").innerHTML = `<div class="alert alert-error">Could not load badge ${esc(badge)}.</div>`; return; }
-    const S = { m: body.member, period: body.period, locked: body.locked, sv: [[], [], []], pto: [], step: 0, calMonth: monthKey(body.period.start) };
+    const S = { m: body.member, period: body.period, blocked: body.blocked || {}, locked: body.locked, sv: [[], [], []], pto: [], step: 0, calMonth: monthKey(body.period.start) };
     if (body.submission) {
       S.sv = body.submission.sv; S.pto = body.submission.pto; S.submittedAt = body.submission.submitted_at;
       S.svDeclined = !!body.submission.sv_declined; if (S.svDeclined) S.sv = [[], [], []];

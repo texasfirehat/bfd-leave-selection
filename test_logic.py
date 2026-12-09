@@ -169,6 +169,41 @@ class Decline(unittest.TestCase):
         self.assertEqual(ws["G2"].value.date(), D(2026, 12, 20))
 
 
+class Blocked(unittest.TestCase):
+    def setUp(self):
+        d = D(2027, 2, 1)
+        while not (L.battalion_on(d) == "C" and L.next_shift(d) == d + dt.timedelta(days=1)):
+            d += dt.timedelta(days=1)
+        self.d = d
+        self.blk = [d.isoformat(), (d + dt.timedelta(1)).isoformat()]
+        self.alt = [(d + dt.timedelta(6)).isoformat(), (d + dt.timedelta(7)).isoformat()]
+
+    def test_partial_block_reduces_capacity(self):
+        members = {f"{i:04d}": mk(f"{i:04d}", "C", "Firefighter", f"20{10 + i:02d}-01-01") for i in range(1, 6)}
+        blocked = {self.blk[0]: {"slots": 2, "note": "Training"}}
+        res = L.assign(members, {b: [self.blk, self.alt, self.alt] for b in members}, {}, P27, blocked=blocked)
+        got = {a["badge"]: a["choice"] for a in res.awards}
+        self.assertEqual([got[f"{i:04d}"] for i in range(1, 6)], [1, 1, 1, 2, 2])  # only 3 slots open
+
+    def test_full_block(self):
+        m = {"0001": mk("0001", "C", "Captain", "2000-01-01")}
+        blocked = {self.blk[0]: {"slots": 5, "note": "Inspection"}}
+        self.assertIn("blocked", L.check_submission(m["0001"], [self.blk, self.alt, [self.alt[0], self.alt[1], (self.d + dt.timedelta(12)).isoformat(), (self.d + dt.timedelta(13)).isoformat()]], [], P27, blocked=blocked)[0])
+        self.assertIn("Inspection", L.check_submission(m["0001"], [], [{"date": self.blk[0], "code": "V"}], P27, True, blocked)[0])
+        res = L.assign(m, {}, {"0001": [{"date": self.blk[0], "code": "V"}]}, P27, blocked=blocked)
+        self.assertEqual(res.pto_denied[0]["reason"], "Day blocked by admin (Inspection)")
+        res = L.assign(m, {"0001": [self.blk, self.alt, self.alt]}, {}, P27, blocked=blocked)
+        self.assertEqual(res.awards[0]["choice"], 2)
+
+    def test_calendar_shows_blocks(self):
+        m = {"0001": mk("0001", "C", "Captain", "2000-01-01", last="Smith")}
+        res = L.Result(awards=[{"badge": "0001", "date": self.blk[0], "code": "V", "source": "PTO", "choice": None}])
+        wb = load_workbook(BytesIO(L.calendar_workbook(m, res, P27, {"0001"}, {}, {self.blk[0]: {"slots": 2, "note": "Training"}})))
+        ws = wb["Leave Calendar"]
+        row = next(r for r in ws.iter_rows(min_row=2, values_only=True) if r[0].date() == self.d)
+        self.assertEqual(row[1:6], ("Smith, F. V", None, None, "BLOCKED – Training", "BLOCKED – Training"))
+
+
 class Period(unittest.TestCase):
     FY = (D(2026, 10, 1), D(2027, 9, 30))
 
