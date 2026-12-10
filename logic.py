@@ -479,9 +479,15 @@ def _sheet(wb, title, headers, rows, widths):
     return ws
 
 
+def last_without_suffix(last: str) -> str:
+    """The Excel output leaves name suffixes off: "Wills Jr" -> "Wills"."""
+    words = last.split()
+    return " ".join(words[:-1]) if len(words) > 1 and _is_suffix(words[-1]) else last
+
+
 def short_name(m: dict) -> str:
     initial = (m["first"][:1] + ".") if m["first"] else ""
-    return f"{m['last']}, {initial}".strip().rstrip(",")
+    return f"{last_without_suffix(m['last'])}, {initial}".strip().rstrip(",")
 
 
 def calendar_workbook(members: dict[str, dict], res: Result, period: Period,
@@ -534,7 +540,7 @@ def calendar_workbook(members: dict[str, dict], res: Result, period: Period,
 
     def who(b):
         m = members[b]
-        return [m["last"], m["first"], b, f"{m['battalion']}-Battalion", m["rank"]]
+        return [last_without_suffix(m["last"]), m["first"], b, f"{m['battalion']}-Battalion", m["rank"]]
 
     review_rows = []
     for x in res.sv_review:

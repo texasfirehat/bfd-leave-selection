@@ -148,6 +148,20 @@ class NameSuffix(unittest.TestCase):
             self.assertEqual(L.split_name(name), (first, last), name)
 
 
+class ExcelNoSuffix(unittest.TestCase):
+    def test_suffix_left_off_in_workbook(self):
+        d = D(2027, 1, 1)
+        while not (L.battalion_on(d) == "B" and L.next_shift(d) == d + dt.timedelta(days=1)):
+            d += dt.timedelta(days=1)
+        m = {"9501": {**mk("9501", "B", "Captain", "1995-12-16"), "first": "Gary M", "last": "Wills Jr"}}
+        res = L.assign(m, {"9501": [[d.isoformat(), (d + dt.timedelta(1)).isoformat()]]}, {}, P27)
+        wb = load_workbook(BytesIO(L.calendar_workbook(m, res, P27, {"9501"})))
+        cells = [c.value for row in wb["Leave Calendar"].iter_rows(min_row=2, min_col=2, max_col=6) for c in row if c.value]
+        self.assertEqual(cells[:2], ["Wills, G. SV", "Wills, G. SV"])
+        self.assertEqual(wb["Awards by Member"]["A2"].value, "Wills")
+        self.assertEqual(L.last_without_suffix("Van Dyke"), "Van Dyke")
+
+
 class RosterRankStart(unittest.TestCase):
     def test_personnel_rank_start_date_blank_for_firefighters(self):
         data = Roster.wb(None, [["Name", "Battalion", "Badge", "Personnel Rank", "Hire Date", "Personnel Rank Start Date"],

@@ -280,7 +280,9 @@
   // ---- Excel output (ExcelJS) ----
   const GREY = "FF333333", LIGHT = "FFF2F2F2";
   const xDate = (iso) => new Date(dayNum(iso) * 864e5);
-  const shortName = (m) => `${m.last}, ${m.first ? m.first[0] + "." : ""}`.replace(/, $/, "");
+  /* The Excel output leaves name suffixes off: "Wills Jr" -> "Wills". */
+  const lastNoSuffix = (last) => { const w = String(last).split(" "); return w.length > 1 && isSuffix(w[w.length - 1]) ? w.slice(0, -1).join(" ") : last; };
+  const shortName = (m) => `${lastNoSuffix(m.last)}, ${m.first ? m.first[0] + "." : ""}`.replace(/, $/, "");
 
   function sheet(wb, title, headers, rows, widths, dateCols = {}) {
     const ws = wb.addWorksheet(title, { views: [{ state: "frozen", ySplit: 1 }] });
@@ -329,7 +331,7 @@
     });
     ws.autoFilter = `A1:G${rows.length + 1}`;
 
-    const who = (b) => { const m = members[b]; return [m.last, m.first, b, `${m.battalion}-Battalion`, m.rank]; };
+    const who = (b) => { const m = members[b]; return [lastNoSuffix(m.last), m.first, b, `${m.battalion}-Battalion`, m.rank]; };
     sheet(wb, "Chief Review - SV",
       ["Last", "First", "Badge", "Battalion", "Rank", "Hire Date", ...ORD.slice(0, MAX_CHOICES).map((o) => `${o} Choice`), "Why not awarded"],
       res.svReview.map((x) => [...who(x.badge), xDate(members[x.badge].hire_date),
