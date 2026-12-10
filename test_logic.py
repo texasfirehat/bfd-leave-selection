@@ -140,6 +140,15 @@ class Roster(unittest.TestCase):
                                    ["A B", "D", 1, "FF", D(2000, 1, 1), D(2000, 1, 1)]]))
 
 
+class TypedDates(unittest.TestCase):
+    def test_mm_dd_yy(self):
+        for text in ("01/15/27", "1/15/27", "01-15-2027", "011527", "2027-01-15", " 1/15/2027 "):
+            self.assertEqual(L.parse_mdy(text), D(2027, 1, 15), text)
+        for bad in ("", "13/01/27", "02/30/27", "1/15", "Jan 15 27"):
+            with self.assertRaises(ValueError, msg=bad):
+                L.parse_mdy(bad)
+
+
 class RankGroups(unittest.TestCase):
     def test_paramedics_are_in_the_firefighter_group(self):
         for rank, group in [('Paramedic', 2), ('Non-Fire Paramedic', 2), ('NON-FIRE PARAMEDIC', 2), ('Firefighter/Paramedic', 2), ('Captain', 0), ('Engineer', 1), ('Firefighter', 2), ('Fire Marshal', 3)]:

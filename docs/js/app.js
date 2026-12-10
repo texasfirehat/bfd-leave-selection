@@ -7,6 +7,30 @@
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const ORD = R.ORD;
 
+  // ---- Typed dates: mm/dd/yy (a four-digit year also works) ----
+  const DATE_HELP = "Enter the date as mm/dd/yy, for example 01/15/27.";
+  const toMDY = (iso) => (iso ? `${iso.slice(5, 7)}/${iso.slice(8, 10)}/${iso.slice(2, 4)}` : "");
+  /* "01/15/27", "1/15/27", "1-15-2027" or "011527" -> "2027-01-15"; "" -> ""; anything else -> null. */
+  function parseMDY(text) {
+    const s = String(text ?? "").trim();
+    if (!s) return "";
+    const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    let m = iso ? [s, iso[2], iso[3], iso[1]] : s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2}|\d{4})$/) || s.match(/^(\d{2})(\d{2})(\d{2}|\d{4})$/);
+    if (!m) return null;
+    const y = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]), mo = Number(m[1]), d = Number(m[2]);
+    const t = new Date(Date.UTC(y, mo - 1, d));
+    if (t.getUTCFullYear() !== y || t.getUTCMonth() !== mo - 1 || t.getUTCDate() !== d) return null;
+    return t.toISOString().slice(0, 10);
+  }
+  const dateBox = (id, iso = "", attrs = "") =>
+    `<input type="text" id="${id}" class="input date-input" inputmode="numeric" autocomplete="off" placeholder="mm/dd/yy" maxlength="10" value="${toMDY(iso)}" aria-label="Date, mm/dd/yy" ${attrs}>`;
+  // Add the slashes while typing: "01" -> "01/", "01/15" -> "01/15/".
+  document.addEventListener("input", (e) => {
+    const el = e.target;
+    if (!el.matches || !el.matches(".date-input") || !(e.inputType || "").startsWith("insert")) return;
+    if (/^\d{2}$/.test(el.value) || /^\d{1,2}\/\d{2}$/.test(el.value)) el.value += "/";
+  });
+
   // ---- Branded "are you sure?" dialog. Resolves true (OK) or false (Cancel / Esc / click outside). ----
   function confirmModal({ title, body, ok, cancel = "Cancel" }) {
     return new Promise((resolve) => {
@@ -249,7 +273,7 @@
       ${i === 0 ? choicesIntro(S) : ""}
       <p>Choose <b>2 or 4 consecutive ${S.m.battalion}-Battalion shifts</b> ${periodText(S.period)}. Because shifts are 48 hours on and 96 off,
         SV must <b>start on day 1 of a tour</b>: 2 shifts are days 1 and 2, and 4 shifts are days 1, 2, 7 and 8 — for example ${exampleTour(S).map(fmt).join(", ")}.</p>
-      <div class="row"><input type="date" id="date" class="input" min="${S.period.start}" max="${S.period.end}">
+      <div class="row">${dateBox("date")}
         <button type="button" id="add" class="btn btn-primary">Add date</button></div>
       ${msgHtml(S)}
       <div class="chips">
@@ -294,7 +318,7 @@
       const back = $("#back", root); if (back) back.onclick = () => goStep(S, i - 1);
       return;
     }
-    const go = () => addSv(S, i, $("#date", root).value);
+    const go = () => { const iso = parseMDY($("#date", root).value); return iso ? addSv(S, i, iso) : fail(S, DATE_HELP); };
     $("#add", root).onclick = go;
     $("#date", root).addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
     $$("[data-add]", root).forEach((b) => b.onclick = () => addSv(S, i, b.dataset.add));
@@ -323,7 +347,7 @@
       <div class="step-head"><span class="step-tag">Step ${PTO_STEP(S) + 1} of ${totalSteps(S)}</span><h2>Single PTO days</h2></div>
       <p>Add any single ${S.m.battalion}-Battalion shifts you want off ${periodText(S.period)}. Enter a date; once it is accepted, choose
         <b>V</b> or <b>H</b>. Single PTO is awarded after all seniority vacation, in rank order. This step is optional.</p>
-      <div class="row"><input type="date" id="date" class="input" min="${S.period.start}" max="${S.period.end}" value="${pending || ""}">
+      <div class="row">${dateBox("date", pending)}
         <button type="button" id="check" class="btn btn-primary">Check date</button></div>
       ${msgHtml(S)}
       ${pending ? `<div class="vh"><b>${fmt(pending)} works for ${S.m.battalion}-Battalion. Choose leave type:</b>
@@ -353,7 +377,7 @@
     render(S);
   }
   function bindPto(S, root) {
-    const go = () => checkPto(S, $("#date", root).value);
+    const go = () => { const iso = parseMDY($("#date", root).value); return iso ? checkPto(S, iso) : fail(S, DATE_HELP); };
     $("#check", root).onclick = go;
     $("#date", root).addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
     $$("[data-code]", root).forEach((b) => b.onclick = () => {
@@ -653,9 +677,9 @@
         <section class="card"><h2>2 · Selection period</h2>
           <p class="muted">The first and last days members may choose for leave. Every date entered is checked against this range.</p>
           <div class="row period-form"><label class="label-inline" for="period-start">Start</label>
-            <input class="input" id="period-start" type="date" value="${period.start}">
+            ${dateBox("period-start", period.start)}
             <label class="label-inline" for="period-end">End</label>
-            <input class="input" id="period-end" type="date" value="${period.end}">
+            ${dateBox("period-end", period.end)}
             <button class="btn" id="save-period">Save</button></div>
           <div class="row"><span>${st.locked ? "Members cannot change selections." : "Members can submit and change selections."}</span>
             <button class="btn" id="lock">${st.locked ? "Reopen selections" : "Close selections"}</button></div></section>
@@ -674,9 +698,9 @@
         <p class="muted">Take leave slots out of play on specific days, such as training or minimum-staffing days. Each day has ${R.MAX_PER_DAY} slots; blocking all ${R.MAX_PER_DAY} means no one can pick that day. Use “Through” to block a range of days at once. Blocking a day again replaces its earlier block.</p>
         <div class="row block-form">
           <label class="label-inline" for="blk-start">Date</label>
-          <input class="input" type="date" id="blk-start" min="${period.start}" max="${period.end}">
+          ${dateBox("blk-start")}
           <label class="label-inline" for="blk-end">Through <span class="muted small">(optional)</span></label>
-          <input class="input" type="date" id="blk-end" min="${period.start}" max="${period.end}">
+          ${dateBox("blk-end")}
           <label class="label-inline" for="blk-slots">Slots</label>
           <select class="input" id="blk-slots">${Array.from({ length: R.MAX_PER_DAY }, (_, k) => k + 1).map((n) =>
             `<option value="${n}" ${n === R.MAX_PER_DAY ? "selected" : ""}>${n === R.MAX_PER_DAY ? `All ${n} (no leave)` : n}</option>`).join("")}</select>
@@ -745,8 +769,8 @@
     };
     $("#template").onclick = async () => download(R.rosterTemplate(await loadExcel()), "BFD_Roster_Template.xlsx");
     $("#save-period").onclick = async () => {
-      const start = $("#period-start").value, end = $("#period-end").value;
-      if (!start || !end) { setFlash("error", "Enter both a start date and an end date."); return again(); }
+      const start = parseMDY($("#period-start").value), end = parseMDY($("#period-end").value);
+      if (!start || !end) { setFlash("error", "Enter both a start date and an end date as mm/dd/yy."); return again(); }
       if (end < start) { setFlash("error", "The end date must be on or after the start date."); return again(); }
       if (R.dayNum(end) - R.dayNum(start) > 730) { setFlash("error", "The selection period can be at most two years long."); return again(); }
       await Store.setPeriod(start, end);
@@ -777,9 +801,10 @@
     const rerunHint = () => (st.lastRun ? " Run sort and assign again to apply this to the results." : "");
     const toBlocked = async () => { await pageAdmin(); const el = $("#blocked"); if (el) el.scrollIntoView(); };
     $("#blk-add").onclick = async () => {
-      const start = $("#blk-start").value, end = $("#blk-end").value || start, slots = Number($("#blk-slots").value);
+      const start = parseMDY($("#blk-start").value), endTyped = parseMDY($("#blk-end").value), slots = Number($("#blk-slots").value);
+      const end = endTyped || start;
       const note = $("#blk-note").value.trim().slice(0, 80);
-      if (!start) setFlash("error", "Enter a date and the number of slots to block.", "blocked");
+      if (!start || endTyped === null) setFlash("error", "Enter the date(s) as mm/dd/yy and the number of slots to block.", "blocked");
       else if (end < start) setFlash("error", "The 'through' date must be on or after the first date.", "blocked");
       else if (start < period.start || end > period.end) setFlash("error", `Blocked dates must fall inside the selection period (${fmtShort(period.start)} – ${fmtShort(period.end)}).`, "blocked");
       else {

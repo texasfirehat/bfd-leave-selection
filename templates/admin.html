@@ -34,9 +34,9 @@
     <form method="post" action="{{ url_for('admin_settings') }}" class="row period-form">
       <input type="hidden" name="action" value="period">
       <label class="label-inline" for="period_start">Start</label>
-      <input class="input" id="period_start" name="period_start" type="date" value="{{ period[0].isoformat() }}" required>
+      <input class="input date-input" id="period_start" name="period_start" type="text" inputmode="numeric" autocomplete="off" placeholder="mm/dd/yy" maxlength="10" value="{{ period[0].strftime('%m/%d/%y') }}" required>
       <label class="label-inline" for="period_end">End</label>
-      <input class="input" id="period_end" name="period_end" type="date" value="{{ period[1].isoformat() }}" required>
+      <input class="input date-input" id="period_end" name="period_end" type="text" inputmode="numeric" autocomplete="off" placeholder="mm/dd/yy" maxlength="10" value="{{ period[1].strftime('%m/%d/%y') }}" required>
       <button class="btn">Save</button>
     </form>
     <form method="post" action="{{ url_for('admin_settings') }}" class="row">
@@ -92,9 +92,9 @@
   <form method="post" action="{{ url_for('admin_blocked') }}" class="row block-form">
     <input type="hidden" name="action" value="add">
     <label class="label-inline" for="blk-start">Date</label>
-    <input class="input" type="date" id="blk-start" name="start" min="{{ period[0].isoformat() }}" max="{{ period[1].isoformat() }}" required>
+    <input class="input date-input" type="text" id="blk-start" name="start" inputmode="numeric" autocomplete="off" placeholder="mm/dd/yy" maxlength="10" required>
     <label class="label-inline" for="blk-end">Through <span class="muted small">(optional)</span></label>
-    <input class="input" type="date" id="blk-end" name="end" min="{{ period[0].isoformat() }}" max="{{ period[1].isoformat() }}">
+    <input class="input date-input" type="text" id="blk-end" name="end" inputmode="numeric" autocomplete="off" placeholder="mm/dd/yy" maxlength="10">
     <label class="label-inline" for="blk-slots">Slots</label>
     <select class="input" id="blk-slots" name="slots">
       {% for n in range(1, max_slots + 1) %}<option value="{{ n }}" {{ 'selected' if n == max_slots }}>{{ 'All %d (no leave)'|format(n) if n == max_slots else n }}</option>{% endfor %}

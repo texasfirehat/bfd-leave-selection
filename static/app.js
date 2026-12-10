@@ -6,6 +6,30 @@
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const ORD = ["1st", "2nd", "3rd", "4th", "5th", "6th"];
 
+  // ---- Typed dates: mm/dd/yy (a four-digit year also works) ----
+  const DATE_HELP = "Enter the date as mm/dd/yy, for example 01/15/27.";
+  const toMDY = (iso) => (iso ? `${iso.slice(5, 7)}/${iso.slice(8, 10)}/${iso.slice(2, 4)}` : "");
+  /* "01/15/27", "1/15/27", "1-15-2027" or "011527" -> "2027-01-15"; "" -> ""; anything else -> null. */
+  function parseMDY(text) {
+    const s = String(text ?? "").trim();
+    if (!s) return "";
+    const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    let m = iso ? [s, iso[2], iso[3], iso[1]] : s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{2}|\d{4})$/) || s.match(/^(\d{2})(\d{2})(\d{2}|\d{4})$/);
+    if (!m) return null;
+    const y = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]), mo = Number(m[1]), d = Number(m[2]);
+    const t = new Date(Date.UTC(y, mo - 1, d));
+    if (t.getUTCFullYear() !== y || t.getUTCMonth() !== mo - 1 || t.getUTCDate() !== d) return null;
+    return t.toISOString().slice(0, 10);
+  }
+  const dateBox = (id, iso = "", attrs = "") =>
+    `<input type="text" id="${id}" class="input date-input" inputmode="numeric" autocomplete="off" placeholder="mm/dd/yy" maxlength="10" value="${toMDY(iso)}" aria-label="Date, mm/dd/yy" ${attrs}>`;
+  // Add the slashes while typing: "01" -> "01/", "01/15" -> "01/15/".
+  document.addEventListener("input", (e) => {
+    const el = e.target;
+    if (!el.matches || !el.matches(".date-input") || !(e.inputType || "").startsWith("insert")) return;
+    if (/^\d{2}$/.test(el.value) || /^\d{1,2}\/\d{2}$/.test(el.value)) el.value += "/";
+  });
+
   // ---- Branded "are you sure?" dialog. Resolves true (OK) or false (Cancel / Esc / click outside). ----
   function confirmModal({ title, body, ok, cancel = "Cancel" }) {
     return new Promise((resolve) => {
@@ -272,7 +296,7 @@
         SV must <b>start on day 1 of a tour</b>: 2 shifts are days 1 and 2, and
         4 shifts are days 1, 2, 7 and 8 — for example ${ex.map(fmt).join(", ")}.</p>
       <div class="row">
-        <input type="date" id="date" class="input" min="${S.period.start}" max="${S.period.end}">
+        ${dateBox("date")}
         <button type="button" id="add" class="btn btn-primary">Add date</button>
       </div>
       ${msgHtml(S)}
@@ -329,7 +353,7 @@
       const back = $("#back", root); if (back) back.onclick = () => goStep(S, i - 1);
       return;
     }
-    const go = () => addSv(S, i, $("#date", root).value);
+    const go = () => { const iso = parseMDY($("#date", root).value); return iso ? addSv(S, i, iso) : fail(S, DATE_HELP); };
     $("#add", root).onclick = go;
     $("#date", root).addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
     $$("[data-add]", root).forEach((b) => b.onclick = () => addSv(S, i, b.dataset.add));
@@ -364,7 +388,7 @@
       <p>Add any single ${S.m.battalion}-Battalion shifts you want off ${periodText(S.period)}. Enter a date; once it is accepted, choose
         <b>V</b> or <b>H</b>. Single PTO is awarded after all seniority vacation, in rank order. This step is optional.</p>
       <div class="row">
-        <input type="date" id="date" class="input" min="${S.period.start}" max="${S.period.end}" value="${pending || ""}">
+        ${dateBox("date", pending)}
         <button type="button" id="check" class="btn btn-primary">Check date</button>
       </div>
       ${msgHtml(S)}
@@ -397,7 +421,7 @@
     render(S);
   }
   function bindPto(S, root) {
-    const go = () => checkPto(S, $("#date", root).value);
+    const go = () => { const iso = parseMDY($("#date", root).value); return iso ? checkPto(S, iso) : fail(S, DATE_HELP); };
     $("#check", root).onclick = go;
     $("#date", root).addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
     $$("[data-code]", root).forEach((b) => b.onclick = () => {

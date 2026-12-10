@@ -300,10 +300,10 @@ def admin_settings():
     action = request.form.get("action")
     if action == "period":
         try:
-            start = dt.date.fromisoformat(request.form.get("period_start", ""))
-            end = dt.date.fromisoformat(request.form.get("period_end", ""))
+            start = logic.parse_mdy(request.form.get("period_start", ""))
+            end = logic.parse_mdy(request.form.get("period_end", ""))
         except ValueError:
-            flash("Enter both a start date and an end date.", "error")
+            flash("Enter both a start date and an end date as mm/dd/yy.", "error")
             return redirect(url_for("admin"))
         if end < start:
             flash("The end date must be on or after the start date.", "error")
@@ -354,11 +354,11 @@ def admin_blocked():
         flash(f"Block removed for {logic.fmt(dt.date.fromisoformat(form['date']))}." + rerun_hint(), "blk-ok")
         return redirect(url_for("admin") + "#blocked")
     try:
-        start = dt.date.fromisoformat(form.get("start", ""))
-        end = dt.date.fromisoformat(form["end"]) if form.get("end") else start
+        start = logic.parse_mdy(form.get("start", ""))
+        end = logic.parse_mdy(form["end"]) if form.get("end", "").strip() else start
         slots = int(form.get("slots", ""))
     except (ValueError, KeyError):
-        flash("Enter a date and the number of slots to block.", "blk-error")
+        flash("Enter the date(s) as mm/dd/yy and the number of slots to block.", "blk-error")
         return redirect(url_for("admin") + "#blocked")
     p = period()
     if end < start:

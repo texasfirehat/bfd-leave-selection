@@ -72,6 +72,20 @@ def fmt_short(day: dt.date) -> str:
     return day.strftime("%m/%d/%Y")
 
 
+def parse_mdy(text: str) -> dt.date:
+    """A date typed as mm/dd/yy ("01/15/27", "1/15/27", "1-15-2027", "011527"); ISO also works.
+    Two-digit years are 20yy. Raises ValueError for anything else."""
+    s = (text or "").strip()
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", s):
+        return dt.date.fromisoformat(s)
+    m = (re.fullmatch(r"(\d{1,2})[/.-](\d{1,2})[/.-](\d{2}|\d{4})", s)
+         or re.fullmatch(r"(\d{2})(\d{2})(\d{2}|\d{4})", s))
+    if not m:
+        raise ValueError(f"not a date: {s!r}")
+    y = int(m[3]) + (2000 if len(m[3]) == 2 else 0)
+    return dt.date(y, int(m[1]), int(m[2]))
+
+
 def period_label(period: Period) -> str:
     """'2027' for a calendar year, otherwise '10/01/2026 – 09/30/2027'."""
     start, end = period
