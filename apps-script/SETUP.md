@@ -85,7 +85,6 @@ This keeps the same `/exec` address, so the website needs no change.
 - **Speed:** each click that saves or loads takes 1–3 seconds while Google runs the script. A thin red and yellow bar at the top of the page shows it's working.
 - **Limits:** Google's free limits are far above a department's annual selection (thousands of requests a day). Two people submitting at the same moment are handled one after the other.
 - **Backups:** **File → Version history** in the sheet shows and restores earlier versions. You can also **File → Make a copy** before running sort and assign.
-- **Logo:** the site uses the BFD logo, so the Fire Chief/PIO should approve before it goes live.
 
 ## If something goes wrong
 

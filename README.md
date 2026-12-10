@@ -40,7 +40,7 @@ Follows the BFD Logo Reference Guide:
 * Palette: Red #CA0000, Yellow #EFC11A, Blue #0050A0, white, black (`:root` in `static/style.css`). Font: Calibri.
 * `static/logo.png` is the current color logo, unaltered, taken from the guide. Per the guide it sits only on a
   dark grey header, with clear space around it and no text over it.
-* The guide requires logo use to be approved by the Fire Chief or PIO before the site goes live.
+* Logo use on this site was approved by the department PIO (December 2026), as the guide requires.
 
 ## Rules it enforces
 
