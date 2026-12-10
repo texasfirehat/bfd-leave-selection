@@ -231,6 +231,15 @@
     return [w.join(" "), `${last} ${suffix}`.trim()];
   }
 
+  /* Repair a member saved before suffixes were understood: last "Jr", first "Gary M Wills" -> last "Wills Jr", first "Gary M". */
+  function tidyName(m) {
+    if (!m || !isSuffix(m.last || "")) return m;
+    const w = String(m.first || "").split(/\s+/).filter(Boolean);
+    if (w.length < 2) return m;
+    const surname = w.pop();
+    return { ...m, first: w.join(" "), last: `${surname} ${m.last}` };
+  }
+
   function parseRoster(rows) {
     rows = rows.map((r) => (r || []).map(cellText));
     const hi = rows.slice(0, 10).findIndex((r) => r.some((c) => norm(c).includes("badge")));
@@ -409,7 +418,7 @@
   return {
     ANCHOR, MAX_PER_DAY, JUNIOR_YEARS, JUNIOR_CHOICES, SENIOR_CHOICES, MAX_CHOICES, ORD, NUMBER_WORDS,
     yearsOfService, svChoicesRequired, RANK_GROUP_NAMES, mod, dayNum, isoOf, addDays, battOn, isDay1, shiftIdx, nextShift, prevShift,
-    fmt, fmtShort, periodLabel, splitName, openSlots, blockedMsg, checkDay, checkSvBlock, checkSubmission, rankGroup, bySeniority, byPto, assign,
+    fmt, fmtShort, periodLabel, splitName, tidyName, openSlots, blockedMsg, checkDay, checkSvBlock, checkSubmission, rankGroup, bySeniority, byPto, assign,
     parseRoster, buildCalendar, rosterTemplate, sampleRoster, randomSubmission, rng,
   };
 });

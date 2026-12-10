@@ -27,6 +27,9 @@
     return db;
   };
   const periodOf = (st) => ({ start: st.periodStart, end: st.periodEnd });
+  /* Names saved before suffixes were understood are repaired as they are read (see BFDRules.tidyName). */
+  const tidyMembers = (members) => Object.fromEntries(Object.entries(members || {}).map(([b, m]) => [b, R.tidyName(m)]));
+  const tidyOne = (x) => (x && x.member ? { ...x, member: R.tidyName(x.member) } : x);
   const save = (db) => localStorage.setItem(KEY, JSON.stringify(db));
   const wait = (v) => Promise.resolve(v);
 
@@ -41,7 +44,7 @@
       const db = load(), m = db.members[badge];
       if (!m) return null;
       const period = periodOf(db.settings);
-      return { member: m, period, nChoices: R.svChoicesRequired(m, period), blocked: db.blocked, locked: db.settings.locked, submission: db.submissions[badge] || null };
+      return { member: R.tidyName(m), period, nChoices: R.svChoicesRequired(m, period), blocked: db.blocked, locked: db.settings.locked, submission: db.submissions[badge] || null };
     },
     async submit(badge, sv, pto, svDeclined = false, svFewer = false) {
       const db = load(), m = db.members[badge];
@@ -72,7 +75,7 @@
     },
 
     // ---- admin ----
-    async adminState() { return load(); },
+    async adminState() { const db = load(); db.members = tidyMembers(db.members); return db; },
     async setRoster(members) {
       const db = load();
       db.members = Object.fromEntries(members.map((m) => [m.badge, m]));
@@ -141,9 +144,9 @@
       AuthError,
       info: () => call("info"),
       lookup: (badge) => call("lookup", { badge }),
-      loadMember: (badge) => call("loadMember", { badge }),
+      loadMember: async (badge) => tidyOne(await call("loadMember", { badge })),
       submit: (badge, sv, pto, svDeclined = false, svFewer = false) => call("submit", { badge, sv, pto, svDeclined, svFewer }),
-      results: (badge) => call("results", { badge }),
+      results: async (badge) => tidyOne(await call("results", { badge })),
 
       isAdmin: () => !!sessionStorage.getItem(ADMIN_KEY),
       async adminLogin(password) {
@@ -152,7 +155,7 @@
         return { ok: r.ok };
       },
       async adminLogout() { try { await call("adminLogout", {}, true); } catch { /* already signed out */ } sessionStorage.removeItem(ADMIN_KEY); },
-      adminState: () => call("adminState", {}, true),
+      adminState: async () => { const db = await call("adminState", {}, true); db.members = tidyMembers(db.members); return db; },
       setRoster: (members) => call("setRoster", { members }, true),
       setSetting: (key, value) => call("setSetting", { key, value }, true),
       setPeriod: (start, end) => call("setPeriod", { start, end }, true),

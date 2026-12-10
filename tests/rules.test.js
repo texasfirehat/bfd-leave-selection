@@ -156,4 +156,12 @@ t("name suffixes stay with the last name", () => {
 t("paramedics are in the firefighter PTO group", () => {
   for (const [rank, group] of [["Paramedic", 2], ["Non-Fire Paramedic", 2], ["NON-FIRE PARAMEDIC", 2], ["Firefighter/Paramedic", 2], ["Captain", 0], ["Engineer", 1], ["Firefighter", 2], ["Fire Marshal", 3]]) assert.strictEqual(R.rankGroup(rank), group, rank);
 });
+t("names saved before the suffix fix are repaired when read", () => {
+  const m = { badge: "9501", first: "Gary M Wills", last: "Jr" };
+  assert.deepStrictEqual([R.tidyName(m).first, R.tidyName(m).last], ["Gary M", "Wills Jr"]);
+  assert.deepStrictEqual(R.tidyName({ first: "Odis Weston Dobbins", last: "III" }).last, "Dobbins III");
+  assert.deepStrictEqual(R.tidyName({ first: "James D Moss", last: "Jr." }).last, "Moss Jr.");
+  const ok = { first: "Paul B", last: "Munoz" };
+  assert.strictEqual(R.tidyName(ok), ok);
+});
 console.log(`\n${n} passed`);
