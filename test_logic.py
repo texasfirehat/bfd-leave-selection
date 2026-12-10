@@ -140,6 +140,14 @@ class Roster(unittest.TestCase):
                                    ["A B", "D", 1, "FF", D(2000, 1, 1), D(2000, 1, 1)]]))
 
 
+class NameSuffix(unittest.TestCase):
+    CASES = [('Gary M Wills Jr', 'Gary M', 'Wills Jr'), ('Odis Weston Dobbins III', 'Odis Weston', 'Dobbins III'), ('Wills, Gary M Jr', 'Gary M', 'Wills Jr'), ('Wills Jr, Gary M', 'Gary M', 'Wills Jr'), ('Gary M Wills, Jr.', 'Gary M', 'Wills Jr.'), ('John Q Public', 'John Q', 'Public'), ('Doe, Jane', 'Jane', 'Doe'), ('  Mary   Ann  Smith  ', 'Mary Ann', 'Smith'), ('Ray Vance II', 'Ray', 'Vance II')]
+
+    def test_suffix_stays_with_last_name(self):
+        for name, first, last in self.CASES:
+            self.assertEqual(L.split_name(name), (first, last), name)
+
+
 class RosterRankStart(unittest.TestCase):
     def test_personnel_rank_start_date_blank_for_firefighters(self):
         data = Roster.wb(None, [["Name", "Battalion", "Badge", "Personnel Rank", "Hire Date", "Personnel Rank Start Date"],

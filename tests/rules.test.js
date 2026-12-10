@@ -150,4 +150,7 @@ t("roster: 'Personnel Rank Start Date', blank for firefighters", () => {
   assert.deepStrictEqual(ms.blankRankDate, ["Poe, Pat (Engineer)"]);
   assert.ok(!JSON.stringify(ms).includes("blankRankDate"));  // the note is not stored with the roster
 });
+t("name suffixes stay with the last name", () => {
+  for (const [name, first, last] of [["Gary M Wills Jr", "Gary M", "Wills Jr"], ["Odis Weston Dobbins III", "Odis Weston", "Dobbins III"], ["Wills, Gary M Jr", "Gary M", "Wills Jr"], ["Wills Jr, Gary M", "Gary M", "Wills Jr"], ["Gary M Wills, Jr.", "Gary M", "Wills Jr."], ["John Q Public", "John Q", "Public"], ["Doe, Jane", "Jane", "Doe"], ["  Mary   Ann  Smith  ", "Mary Ann", "Smith"], ["Ray Vance II", "Ray", "Vance II"]]) assert.deepStrictEqual(R.splitName(name), [first, last], name);
+});
 console.log(`\n${n} passed`);

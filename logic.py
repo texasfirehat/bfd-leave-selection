@@ -250,6 +250,33 @@ def rank_group(rank: str) -> int:
 RANK_GROUP_NAMES = {0: "Captain", 1: "Engineer", 2: "Firefighter", 3: "Other"}
 
 
+NAME_SUFFIXES = {"jr", "sr", "ii", "iii", "iv", "v"}
+
+
+def _is_suffix(word: str) -> bool:
+    return word.lower().rstrip(".") in NAME_SUFFIXES
+
+
+def split_name(name: str) -> tuple[str, str]:
+    """(first, last) from one Name cell. A suffix stays with the last name:
+    "Gary M Wills Jr", "Wills, Gary M Jr", "Wills Jr, Gary M" and "Gary M Wills, Jr"
+    all give ("Gary M", "Wills Jr")."""
+    name = " ".join(name.split())
+    if "," in name:
+        left, right = (s.strip() for s in name.split(",", 1))
+        if _is_suffix(right):                      # "First Last, Jr"
+            first, last = split_name(left)
+            return first, f"{last} {right}"
+        words = right.split()
+        if len(words) > 1 and _is_suffix(words[-1]):  # "Last, First Jr"
+            return " ".join(words[:-1]), f"{left} {words[-1]}"
+        return right, left                         # "Last, First" or "Last Jr, First"
+    words = name.split()
+    suffix = words.pop() if len(words) > 2 and _is_suffix(words[-1]) else ""
+    last = words.pop() if words else ""
+    return " ".join(words), f"{last} {suffix}".strip()
+
+
 def read_roster(data: bytes, blank_rank_date: list | None = None) -> list[dict]:
     """Members from the roster workbook. A blank rank date (e.g. firefighters, who have had no
     rank change) counts from the hire date; captains and engineers with a blank one are added
@@ -304,12 +331,7 @@ def read_roster(data: bytes, blank_rank_date: list | None = None) -> list[dict]:
             raise RosterError(f"Row {n}: badge {badge} appears more than once.")
         seen.add(badge)
         if c["name"] is not None:
-            name = str(r[c["name"]] or "").strip()
-            if "," in name:
-                last, first = [s.strip() for s in name.split(",", 1)]
-            else:
-                parts = name.split()
-                first, last = " ".join(parts[:-1]), (parts[-1] if parts else "")
+            first, last = split_name(str(r[c["name"]] or ""))
         else:
             first = str(r[c["first"]] or "").strip()
             last = str(r[c["last"]] or "").strip()

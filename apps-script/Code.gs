@@ -212,6 +212,25 @@
   const cellText = (v) => (v && typeof v === "object" && !(v instanceof Date))
     ? (v.text ?? v.result ?? (v.richText ? v.richText.map((r) => r.text).join("") : "")) : v;
 
+  /* [first, last] from one Name cell. A suffix stays with the last name: "Gary M Wills Jr", "Wills, Gary M Jr",
+     "Wills Jr, Gary M" and "Gary M Wills, Jr" all give ["Gary M", "Wills Jr"]. Same as logic.split_name. */
+  const isSuffix = (w) => ["jr", "sr", "ii", "iii", "iv", "v"].includes(String(w).toLowerCase().replace(/\.+$/, ""));
+  function splitName(name) {
+    name = String(name ?? "").trim().split(/\s+/).filter(Boolean).join(" ");
+    const comma = name.indexOf(",");
+    if (comma >= 0) {
+      const left = name.slice(0, comma).trim(), right = name.slice(comma + 1).trim();
+      if (isSuffix(right)) { const [f, l] = splitName(left); return [f, `${l} ${right}`]; }
+      const w = right.split(" ").filter(Boolean);
+      if (w.length > 1 && isSuffix(w[w.length - 1])) return [w.slice(0, -1).join(" "), `${left} ${w[w.length - 1]}`];
+      return [right, left];
+    }
+    const w = name.split(" ").filter(Boolean);
+    const suffix = w.length > 2 && isSuffix(w[w.length - 1]) ? w.pop() : "";
+    const last = w.pop() || "";
+    return [w.join(" "), `${last} ${suffix}`.trim()];
+  }
+
   function parseRoster(rows) {
     rows = rows.map((r) => (r || []).map(cellText));
     const hi = rows.slice(0, 10).findIndex((r) => r.some((c) => norm(c).includes("badge")));
@@ -249,9 +268,7 @@
       seen.add(badge);
       let first, last;
       if (c.name !== null) {
-        const name = String(r[c.name] ?? "").trim();
-        if (name.includes(",")) [last, first] = name.split(/,(.*)/s).map((x) => (x || "").trim());
-        else { const p = name.split(/\s+/).filter(Boolean); last = p.pop() || ""; first = p.join(" "); }
+        [first, last] = splitName(r[c.name]);
       } else { first = String(r[c.first] ?? "").trim(); last = String(r[c.last] ?? "").trim(); }
       if (!last) throw new Error(`Row ${n}: name is blank.`);
       const bt = String(r[c.battalion] ?? "").replace(/battalion|batt|shift|[^a-z]/gi, "").toUpperCase();
@@ -390,7 +407,7 @@
   return {
     ANCHOR, MAX_PER_DAY, JUNIOR_YEARS, JUNIOR_CHOICES, SENIOR_CHOICES, MAX_CHOICES, ORD, NUMBER_WORDS,
     yearsOfService, svChoicesRequired, RANK_GROUP_NAMES, mod, dayNum, isoOf, addDays, battOn, isDay1, shiftIdx, nextShift, prevShift,
-    fmt, fmtShort, periodLabel, openSlots, blockedMsg, checkDay, checkSvBlock, checkSubmission, rankGroup, bySeniority, byPto, assign,
+    fmt, fmtShort, periodLabel, splitName, openSlots, blockedMsg, checkDay, checkSvBlock, checkSubmission, rankGroup, bySeniority, byPto, assign,
     parseRoster, buildCalendar, rosterTemplate, sampleRoster, randomSubmission, rng,
   };
 });
