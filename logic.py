@@ -250,7 +250,10 @@ def rank_group(rank: str) -> int:
 RANK_GROUP_NAMES = {0: "Captain", 1: "Engineer", 2: "Firefighter", 3: "Other"}
 
 
-def read_roster(data: bytes) -> list[dict]:
+def read_roster(data: bytes, blank_rank_date: list | None = None) -> list[dict]:
+    """Members from the roster workbook. A blank rank date (e.g. firefighters, who have had no
+    rank change) counts from the hire date; captains and engineers with a blank one are added
+    to `blank_rank_date` (if given) so the admin can be told."""
     wb = load_workbook(BytesIO(data), data_only=True, read_only=True)
     ws = wb.worksheets[0]
     rows = list(ws.iter_rows(values_only=True))
@@ -270,7 +273,7 @@ def read_roster(data: bytes) -> list[dict]:
     c = {
         "badge": col("badge"),
         "battalion": col("battalion", "batt", "shift"),
-        "rankdate": col("rankdate", "dateofrank", "dateinrank", "promotion", "daterank"),
+        "rankdate": col("rankdate", "rankstart", "rankeffective", "ranksince", "dateofrank", "dateinrank", "promotion", "daterank"),
         "hire": col("hire"),
         "first": col("first"),
         "last": col("last"),
@@ -283,7 +286,8 @@ def read_roster(data: bytes) -> list[dict]:
         missing.append("name")
     if missing:
         raise RosterError("Missing column(s): " + ", ".join(missing) +
-                          ". Expected Name, Battalion, Badge, Rank, Hire Date, Rank Date.")
+                          ". Expected Name, Battalion, Badge, Rank, Hire Date, Rank Date "
+                          "(blank is fine for firefighters).")
 
     members, seen = [], set()
     for n, r in enumerate(rows[header_idx + 1:], start=header_idx + 2):
@@ -311,14 +315,20 @@ def read_roster(data: bytes) -> list[dict]:
             last = str(r[c["last"]] or "").strip()
         if not last:
             raise RosterError(f"Row {n}: name is blank.")
+        rank = str(r[c["rank"]] or "").strip()
+        hire = _to_date(r[c["hire"]], n, "hire date").isoformat()
+        raw_rd = r[c["rankdate"]]
+        blank = raw_rd is None or str(raw_rd).strip() == ""
+        if blank and rank_group(rank) <= 1 and blank_rank_date is not None:
+            blank_rank_date.append(f"{last}, {first} ({rank})")
         members.append({
             "badge": badge,
             "first": first,
             "last": last,
             "battalion": _battalion(r[c["battalion"]], n),
-            "rank": str(r[c["rank"]] or "").strip(),
-            "hire_date": _to_date(r[c["hire"]], n, "hire date").isoformat(),
-            "rank_date": _to_date(r[c["rankdate"]], n, "rank date").isoformat(),
+            "rank": rank,
+            "hire_date": hire,
+            "rank_date": hire if blank else _to_date(raw_rd, n, "rank date").isoformat(),
         })
     if not members:
         raise RosterError("The roster has no members.")

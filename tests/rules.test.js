@@ -139,4 +139,15 @@ t("five choices under ten years, and ranking fewer", () => {
     assert.deepStrictEqual(R.checkSubmission(m, x.sv, x.pto, P27), []);
   }
 });
+t("roster: 'Personnel Rank Start Date', blank for firefighters", () => {
+  const ms = R.parseRoster([
+    ["Name", "Battalion", "Badge", "Personnel Rank", "Hire Date", "Personnel Rank Start Date"],
+    ["Doe, Jane", "B", 42, "Captain", "2001-02-03", new Date(Date.UTC(2015, 5, 1))],
+    ["Roe, Rick", "A", 43, "Firefighter", "2019-08-01", null],
+    ["Poe, Pat", "C", 44, "Engineer", "2005-01-09", ""],
+  ]);
+  assert.deepStrictEqual(ms.map((m) => m.rank_date), ["2015-06-01", "2019-08-01", "2005-01-09"]);
+  assert.deepStrictEqual(ms.blankRankDate, ["Poe, Pat (Engineer)"]);
+  assert.ok(!JSON.stringify(ms).includes("blankRankDate"));  // the note is not stored with the roster
+});
 console.log(`\n${n} passed`);

@@ -737,7 +737,9 @@
         const list = R.parseRoster(Array.from(rows, (r) => r || []));
         await Store.setRoster(list);
         const others = list.filter((m) => R.rankGroup(m.rank) === 3).length;
-        setFlash("ok", `Roster loaded: ${list.length} members.` + (others ? ` ${others} have a rank that is not Captain, Engineer or Firefighter; their single PTO is processed after firefighters, by hire date.` : ""));
+        const noRd = list.blankRankDate || [];
+        setFlash("ok", `Roster loaded: ${list.length} members.` + (others ? ` ${others} have a rank that is not Captain, Engineer or Firefighter; their single PTO is processed after firefighters, by hire date.` : "") +
+          (noRd.length ? ` ${noRd.length} captain(s)/engineer(s) have no rank date, so their hire date is used for PTO order: ${noRd.join("; ")}.` : ""));
       } catch (e) { setFlash("error", `Roster not loaded: ${e.message || "the file could not be read as an Excel workbook (.xlsx)."}`); }
       again();
     };

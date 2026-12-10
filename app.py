@@ -269,7 +269,8 @@ def admin_roster():
         flash("Choose an Excel file to upload.", "error")
         return redirect(url_for("admin"))
     try:
-        members = logic.read_roster(f.read())
+        no_rank_date: list[str] = []
+        members = logic.read_roster(f.read(), no_rank_date)
     except logic.RosterError as e:
         flash(f"Roster not loaded: {e}", "error")
         return redirect(url_for("admin"))
@@ -286,6 +287,9 @@ def admin_roster():
     if others:
         msg += (f" {others} have a rank that is not Captain, Engineer or Firefighter; "
                 "their single PTO is processed after firefighters, by hire date.")
+    if no_rank_date:
+        msg += (f" {len(no_rank_date)} captain(s)/engineer(s) have no rank date, so their hire date "
+                "is used for PTO order: " + "; ".join(no_rank_date) + ".")
     flash(msg, "ok")
     return redirect(url_for("admin"))
 

@@ -217,7 +217,7 @@
     const c = {
       badge: col(["badge"]),
       battalion: col(["battalion", "batt", "shift"]),
-      rankdate: col(["rankdate", "dateofrank", "dateinrank", "promotion", "daterank"]),
+      rankdate: col(["rankdate", "rankstart", "rankeffective", "ranksince", "dateofrank", "dateinrank", "promotion", "daterank"]),
       hire: col(["hire"]),
       first: col(["first"]),
       last: col(["last"]),
@@ -227,9 +227,11 @@
     if (c.rank < 0) c.rank = null;
     const missing = ["badge", "battalion", "rank", "hire", "rankdate"].filter((k) => c[k] === null);
     if (c.name === null && (c.first === null || c.last === null)) missing.push("name");
-    if (missing.length) throw new Error(`Missing column(s): ${missing.join(", ")}. Expected Name, Battalion, Badge, Rank, Hire Date, Rank Date.`);
+    if (missing.length) throw new Error(`Missing column(s): ${missing.join(", ")}. Expected Name, Battalion, Badge, Rank, Hire Date, Rank Date (blank is fine for firefighters).`);
 
     const out = [], seen = new Set();
+    /* Captains and engineers with no rank date: their PTO is ordered by rank date, so the admin is told. */
+    const blankRankDate = [];
     rows.slice(hi + 1).forEach((r, k) => {
       const n = hi + 2 + k;
       if (!r.some((v) => v !== null && v !== undefined && String(v).trim() !== "")) return;
@@ -247,12 +249,14 @@
       if (!last) throw new Error(`Row ${n}: name is blank.`);
       const bt = String(r[c.battalion] ?? "").replace(/battalion|batt|shift|[^a-z]/gi, "").toUpperCase();
       if (!["A", "B", "C"].includes(bt)) throw new Error(`Row ${n}: battalion "${r[c.battalion]}" must be A, B or C.`);
-      out.push({
-        badge, first, last, battalion: bt, rank: String(r[c.rank] ?? "").trim(),
-        hire_date: toIso(r[c.hire], n, "hire date"), rank_date: toIso(r[c.rankdate], n, "rank date"),
-      });
+      const rank = String(r[c.rank] ?? "").trim(), hire = toIso(r[c.hire], n, "hire date");
+      // A blank rank date (e.g. firefighters, who have had no rank change) counts from the hire date.
+      const rawRd = r[c.rankdate], blank = rawRd === null || rawRd === undefined || String(rawRd).trim() === "";
+      if (blank && rankGroup(rank) <= 1) blankRankDate.push(`${last}, ${first} (${rank})`);
+      out.push({ badge, first, last, battalion: bt, rank, hire_date: hire, rank_date: blank ? hire : toIso(rawRd, n, "rank date") });
     });
     if (!out.length) throw new Error("The roster has no members.");
+    Object.defineProperty(out, "blankRankDate", { value: blankRankDate });  // not saved, just reported
     return out;
   }
 

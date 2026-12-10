@@ -140,6 +140,19 @@ class Roster(unittest.TestCase):
                                    ["A B", "D", 1, "FF", D(2000, 1, 1), D(2000, 1, 1)]]))
 
 
+class RosterRankStart(unittest.TestCase):
+    def test_personnel_rank_start_date_blank_for_firefighters(self):
+        data = Roster.wb(None, [["Name", "Battalion", "Badge", "Personnel Rank", "Hire Date", "Personnel Rank Start Date"],
+                                ["Doe, Jane", "B", 42, "Captain", D(2001, 2, 3), D(2015, 6, 1)],
+                                ["Roe, Rick", "A", 43, "Firefighter", D(2019, 8, 1), None],
+                                ["Poe, Pat", "C", 44, "Engineer", D(2005, 1, 9), ""]])
+        blank = []
+        ms = L.read_roster(data, blank)
+        self.assertEqual([m["rank"] for m in ms], ["Captain", "Firefighter", "Engineer"])
+        self.assertEqual([m["rank_date"] for m in ms], ["2015-06-01", "2019-08-01", "2005-01-09"])
+        self.assertEqual(blank, ["Poe, Pat (Engineer)"])  # the firefighter is not reported
+
+
 class Workbook_(unittest.TestCase):
     def test_calendar_layout(self):
         m = {"0001": mk("0001", "B", "Captain", "2000-01-01", last="Smith")}
