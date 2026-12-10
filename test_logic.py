@@ -140,6 +140,12 @@ class Roster(unittest.TestCase):
                                    ["A B", "D", 1, "FF", D(2000, 1, 1), D(2000, 1, 1)]]))
 
 
+class RankGroups(unittest.TestCase):
+    def test_paramedics_are_in_the_firefighter_group(self):
+        for rank, group in [('Paramedic', 2), ('Non-Fire Paramedic', 2), ('NON-FIRE PARAMEDIC', 2), ('Firefighter/Paramedic', 2), ('Captain', 0), ('Engineer', 1), ('Firefighter', 2), ('Fire Marshal', 3)]:
+            self.assertEqual(L.rank_group(rank), group, rank)
+
+
 class NameSuffix(unittest.TestCase):
     CASES = [('Gary M Wills Jr', 'Gary M', 'Wills Jr'), ('Odis Weston Dobbins III', 'Odis Weston', 'Dobbins III'), ('Wills, Gary M Jr', 'Gary M', 'Wills Jr'), ('Wills Jr, Gary M', 'Gary M', 'Wills Jr'), ('Gary M Wills, Jr.', 'Gary M', 'Wills Jr.'), ('John Q Public', 'John Q', 'Public'), ('Doe, Jane', 'Jane', 'Doe'), ('  Mary   Ann  Smith  ', 'Mary Ann', 'Smith'), ('Ray Vance II', 'Ray', 'Vance II')]
 

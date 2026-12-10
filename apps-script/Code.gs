@@ -129,7 +129,7 @@
     const r = norm(rank);
     if (r.includes("capt") || r === "cpt") return 0;
     if (r.includes("eng") || r.includes("driver") || r === "do" || r === "dvr") return 1;
-    if (r.includes("firefighter") || r.startsWith("ff")) return 2;
+    if (r.includes("firefighter") || r.startsWith("ff") || r.includes("paramedic")) return 2;  // incl. non-fire paramedics
     return 3;
   }
   const RANK_GROUP_NAMES = ["Captain", "Engineer", "Firefighter", "Other"];
@@ -173,7 +173,7 @@
       if (!done) res.svReview.push({ badge: m.badge, reason: notes.join("; "), choices: subs[m.badge].sv });
     }
 
-    // 2. Single PTO: captains (rank date), engineers (rank date), firefighters (hire date), others last.
+    // 2. Single PTO: captains (rank date), engineers (rank date), firefighters and paramedics (hire date), others last.
     for (const m of [...withSubs].sort(byPto)) {
       for (const p of [...(subs[m.badge].pto || [])].sort((a, b) => cmp(a.date, b.date))) {
         let reason = checkDay(p.date, m.battalion, period);

@@ -153,4 +153,7 @@ t("roster: 'Personnel Rank Start Date', blank for firefighters", () => {
 t("name suffixes stay with the last name", () => {
   for (const [name, first, last] of [["Gary M Wills Jr", "Gary M", "Wills Jr"], ["Odis Weston Dobbins III", "Odis Weston", "Dobbins III"], ["Wills, Gary M Jr", "Gary M", "Wills Jr"], ["Wills Jr, Gary M", "Gary M", "Wills Jr"], ["Gary M Wills, Jr.", "Gary M", "Wills Jr."], ["John Q Public", "John Q", "Public"], ["Doe, Jane", "Jane", "Doe"], ["  Mary   Ann  Smith  ", "Mary Ann", "Smith"], ["Ray Vance II", "Ray", "Vance II"]]) assert.deepStrictEqual(R.splitName(name), [first, last], name);
 });
+t("paramedics are in the firefighter PTO group", () => {
+  for (const [rank, group] of [["Paramedic", 2], ["Non-Fire Paramedic", 2], ["NON-FIRE PARAMEDIC", 2], ["Firefighter/Paramedic", 2], ["Captain", 0], ["Engineer", 1], ["Firefighter", 2], ["Fire Marshal", 3]]) assert.strictEqual(R.rankGroup(rank), group, rank);
+});
 console.log(`\n${n} passed`);

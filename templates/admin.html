@@ -54,7 +54,7 @@
 
   <section class="card">
     <h2>3 · Sort and assign</h2>
-    <p class="muted">Seniority vacation is awarded by hire date (1st, then 2nd, then 3rd choice). Single PTO is then awarded to captains by rank date, engineers by rank date, then firefighters by hire date. At most 5 members may be on leave each day. Running this closes selections; it can be run again and replaces earlier results.</p>
+    <p class="muted">Seniority vacation is awarded by hire date (1st choice, then 2nd, and so on). Single PTO is then awarded to captains by rank date, engineers by rank date, then firefighters and paramedics by hire date. At most 5 members may be on leave each day. Running this closes selections; it can be run again and replaces earlier results.</p>
     <form method="post" action="{{ url_for('admin_run') }}" onsubmit="return confirm('Run sort and assign now? Selections will be closed.')">
       <button class="btn btn-primary btn-lg">Sort and assign</button>
     </form>

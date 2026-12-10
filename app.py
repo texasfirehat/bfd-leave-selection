@@ -285,7 +285,7 @@ def admin_roster():
     others = sum(1 for m in members if logic.rank_group(m["rank"]) == 3)
     msg = f"Roster loaded: {len(members)} members."
     if others:
-        msg += (f" {others} have a rank that is not Captain, Engineer or Firefighter; "
+        msg += (f" {others} have a rank that is not Captain, Engineer, Firefighter or Paramedic; "
                 "their single PTO is processed after firefighters, by hire date.")
     if no_rank_date:
         msg += (f" {len(no_rank_date)} captain(s)/engineer(s) have no rank date, so their hire date "

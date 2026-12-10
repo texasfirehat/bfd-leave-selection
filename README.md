@@ -53,7 +53,7 @@ Follows the BFD Logo Reference Guide:
 | PTO: single days on the member's battalion, coded V or H | `logic.check_submission` |
 | At most 5 people on leave (SV, V or H) per day | `logic.MAX_PER_DAY` |
 | SV awarded by hire date: 1st choice, else 2nd, and so on through their last choice, else Chief Review | `logic.assign` |
-| PTO after all SV: Captains by rank date, Engineers by rank date, Firefighters by hire date | `logic.pto_key` |
+| PTO after all SV: Captains by rank date, Engineers by rank date, Firefighters and paramedics (including non-fire paramedics) by hire date | `logic.pto_key` |
 
 ## Admin workflow (`/admin`)
 

@@ -242,7 +242,7 @@ def rank_group(rank: str) -> int:
         return 0
     if "eng" in r or "driver" in r or r in ("do", "dvr"):
         return 1
-    if "firefighter" in r or r.startswith("ff"):
+    if "firefighter" in r or r.startswith("ff") or "paramedic" in r:  # incl. non-fire paramedics
         return 2
     return 3
 

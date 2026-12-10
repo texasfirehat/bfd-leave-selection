@@ -660,7 +660,7 @@
           <div class="row"><span>${st.locked ? "Members cannot change selections." : "Members can submit and change selections."}</span>
             <button class="btn" id="lock">${st.locked ? "Reopen selections" : "Close selections"}</button></div></section>
         <section class="card"><h2>3 · Sort and assign</h2>
-          <p class="muted">Seniority vacation is awarded by hire date (1st, then 2nd, then 3rd choice). Single PTO is then awarded to captains by rank date, engineers by rank date, then firefighters by hire date. At most ${R.MAX_PER_DAY} members may be on leave each day. Running this closes selections; it can be run again and replaces earlier results.</p>
+          <p class="muted">Seniority vacation is awarded by hire date (1st choice, then 2nd, and so on). Single PTO is then awarded to captains by rank date, engineers by rank date, then firefighters and paramedics by hire date. At most ${R.MAX_PER_DAY} members may be on leave each day. Running this closes selections; it can be run again and replaces earlier results.</p>
           <button class="btn btn-red btn-lg" id="run" ${members.length ? "" : "disabled"}>Sort and assign</button>
           ${st.lastRun && res ? `<p class="ran">Last run ${new Date(st.lastRun).toLocaleString()}: <b>${res.awards.length}</b> leave days awarded · <b>${res.svReview.length}</b> SV for chief review · <b>${res.ptoDenied.length}</b> PTO denied</p>` : ""}</section>
         <section class="card"><h2>4 · Results</h2>
@@ -738,7 +738,7 @@
         await Store.setRoster(list);
         const others = list.filter((m) => R.rankGroup(m.rank) === 3).length;
         const noRd = list.blankRankDate || [];
-        setFlash("ok", `Roster loaded: ${list.length} members.` + (others ? ` ${others} have a rank that is not Captain, Engineer or Firefighter; their single PTO is processed after firefighters, by hire date.` : "") +
+        setFlash("ok", `Roster loaded: ${list.length} members.` + (others ? ` ${others} have a rank that is not Captain, Engineer, Firefighter or Paramedic; their single PTO is processed after firefighters, by hire date.` : "") +
           (noRd.length ? ` ${noRd.length} captain(s)/engineer(s) have no rank date, so their hire date is used for PTO order: ${noRd.join("; ")}.` : ""));
       } catch (e) { setFlash("error", `Roster not loaded: ${e.message || "the file could not be read as an Excel workbook (.xlsx)."}`); }
       again();
