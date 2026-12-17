@@ -383,8 +383,9 @@
             return `<button type="button" class="seg-btn${S.pendingPart === p ? " on" : ""}" data-part="${p}" aria-pressed="${S.pendingPart === p}"${e ? ` disabled title="${esc(e)}"` : ""}>${PART_NAME[p]}</button>`;
           }).join("")}</span></span>
           <span class="vh-row"><span class="vh-label">Leave type:</span>
-          <button type="button" class="btn btn-primary" data-code="V">V</button>
-          <button type="button" class="btn btn-primary" data-code="H">H</button>
+          ${S.pendingPart ? "" : `<span class="muted">Choose the AM or PM half first.</span>`}
+          <button type="button" class="btn btn-primary" data-code="V" ${S.pendingPart ? "" : "disabled"}>V</button>
+          <button type="button" class="btn btn-primary" data-code="H" ${S.pendingPart ? "" : "disabled"}>H</button>
           </span>
           <button type="button" class="btn-link" id="cancel">Cancel</button></div>` : ""}
       <h3>Your PTO days (${S.pto.length})</h3>
@@ -404,7 +405,8 @@
     if (be) return fail(S, be);
     if (S.pto.some((p) => p.date === iso)) return fail(S, `${fmt(iso)} is already on your PTO list.`);
     S.pending = iso;
-    S.pendingPart = PARTS.find((p) => !blockedError(S, iso, p));
+    // Whole shift by default; if it can't be taken, the member picks a half themselves.
+    S.pendingPart = blockedError(S, iso, "full") ? null : "full";
     S.calMonth = iso.slice(0, 7);
     if (limitedNote(S, iso)) S.msg = { kind: "ok", text: limitedNote(S, iso).trim() };
     if (S.sv.flat().includes(iso)) S.msg = { kind: "ok", text: `Note: ${fmt(iso)} is also in one of your SV choices. If that SV choice is awarded, this PTO day will be denied.` };
